@@ -48,6 +48,15 @@ const SEVERITY_ORDER: Record<VibeSeverity, number> = {
   low: 3,
 };
 
+// Bootstrap badge colour for each severity (Bootstrap has no
+// "critical" or "high" — danger red and warning amber are the match).
+const SEVERITY_BADGE: Record<VibeSeverity, string> = {
+  critical: "danger",
+  high: "warning",
+  medium: "primary",
+  low: "success",
+};
+
 // A share link much longer than this may be refused or truncated by some
 // apps and browsers, so we warn and point at the download instead.
 const SHARE_LINK_LIMIT = 30000;
@@ -801,17 +810,17 @@ export default function Home() {
           <a className="brand" href="#" onClick={(e) => { e.preventDefault(); reset("repo"); }}>
             KeySentry <span>Scanner</span>
           </a>
-          <span className="header-tag">Free leaked API key scanner</span>
+          <span className="badge text-bg-primary">Free leaked API key scanner</span>
         </div>
       </header>
 
       <main className="main">
-        <div className="mode-toggle" role="tablist" aria-label="Scan mode">
+        <div className="btn-group mt-4" role="tablist" aria-label="Scan mode">
           <button
             type="button"
             role="tab"
             aria-selected={mode === "repo"}
-            className={mode === "repo" ? "active" : ""}
+            className={mode === "repo" ? "btn btn-primary" : "btn btn-outline-primary"}
             onClick={() => setMode("repo")}
             disabled={sweepRunning}
           >
@@ -821,7 +830,7 @@ export default function Home() {
             type="button"
             role="tab"
             aria-selected={mode === "sweep"}
-            className={mode === "sweep" ? "active" : ""}
+            className={mode === "sweep" ? "btn btn-primary" : "btn btn-outline-primary"}
             onClick={() => setMode("sweep")}
             disabled={sweepRunning}
           >
@@ -851,6 +860,7 @@ export default function Home() {
             >
               <input
                 ref={inputRef}
+                className="form-control"
                 type="text"
                 inputMode="url"
                 autoComplete="off"
@@ -872,8 +882,8 @@ export default function Home() {
             </p>
 
             {badLink && (
-              <div className="error" role="alert">
-                <p>
+              <div className="alert alert-danger mt-4" role="alert">
+                <p className="mb-0">
                   That share link couldn&apos;t be read — it may have been cut
                   off when it was copied. Try scanning the repo again below.
                 </p>
@@ -881,14 +891,27 @@ export default function Home() {
             )}
 
             {scanning && progress && (
-              <div className="status" aria-live="polite">
-                <p>{progress.stage}</p>
-                <p>
+              <div className="alert alert-info mt-4" aria-live="polite">
+                <p className="mb-1">{progress.stage}</p>
+                <p className="mb-2">
                   {progress.filesFetched} / {progress.filesTotal} files
                   fetched
                 </p>
-                <div className="progress-bar">
+                <div
+                  className="progress"
+                  role="progressbar"
+                  aria-valuenow={
+                    progress.filesTotal > 0
+                      ? Math.round(
+                          (progress.filesFetched / progress.filesTotal) * 100,
+                        )
+                      : 0
+                  }
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div
+                    className="progress-bar"
                     style={{
                       width:
                         progress.filesTotal > 0
@@ -903,8 +926,8 @@ export default function Home() {
             )}
 
             {phase === "error" && error && (
-              <div className="error" role="alert">
-                <p>{error}</p>
+              <div className="alert alert-danger mt-4" role="alert">
+                <p className="mb-0">{error}</p>
               </div>
             )}
           </>
@@ -930,7 +953,7 @@ export default function Home() {
                     How long should it run?
                   </span>
                   <div
-                    className="duration-picker"
+                    className="btn-group flex-wrap"
                     role="group"
                     aria-labelledby="duration-label"
                   >
@@ -938,7 +961,11 @@ export default function Home() {
                       <button
                         key={minutes}
                         type="button"
-                        className={durationMin === minutes ? "active" : ""}
+                        className={
+                          durationMin === minutes
+                            ? "btn btn-primary"
+                            : "btn btn-outline-primary"
+                        }
                         aria-pressed={durationMin === minutes}
                         onClick={() => setDurationMin(minutes)}
                       >
@@ -953,28 +980,32 @@ export default function Home() {
                     Which public areas?
                   </span>
                   <div className="area-list" role="group" aria-labelledby="areas-label">
-                    <label className="checkbox-row">
+                    <div className="form-check">
                       <input
+                        className="form-check-input"
                         type="checkbox"
+                        id="area-github"
                         checked={areaGithub}
                         onChange={(e) => setAreaGithub(e.target.checked)}
                       />
-                      <span>
+                      <label className="form-check-label" htmlFor="area-github">
                         <strong>{AREA_GITHUB}</strong> — searches public code
                         on GitHub for leaked keys
-                      </span>
-                    </label>
-                    <label className="checkbox-row">
+                      </label>
+                    </div>
+                    <div className="form-check">
                       <input
+                        className="form-check-input"
                         type="checkbox"
+                        id="area-websites"
                         checked={areaWebsites}
                         onChange={(e) => setAreaWebsites(e.target.checked)}
                       />
-                      <span>
+                      <label className="form-check-label" htmlFor="area-websites">
                         <strong>{AREA_WEBSITES}</strong> — fetches pages from
                         public websites you list and scans their text
-                      </span>
-                    </label>
+                      </label>
+                    </div>
                   </div>
                 </div>
 
@@ -985,6 +1016,7 @@ export default function Home() {
                     </label>
                     <input
                       id="gh-token"
+                      className="form-control"
                       type="password"
                       autoComplete="off"
                       autoCapitalize="off"
@@ -1006,14 +1038,18 @@ export default function Home() {
                       </a>{" "}
                       with public-repository read access.
                     </p>
-                    <label className="checkbox-row">
+                    <div className="form-check">
                       <input
+                        className="form-check-input"
                         type="checkbox"
+                        id="remember-token"
                         checked={rememberToken}
                         onChange={(e) => setRememberToken(e.target.checked)}
                       />
-                      <span>Remember this token in this browser tab only</span>
-                    </label>
+                      <label className="form-check-label" htmlFor="remember-token">
+                        Remember this token in this browser tab only
+                      </label>
+                    </div>
                   </div>
                 )}
 
@@ -1024,6 +1060,7 @@ export default function Home() {
                     </label>
                     <textarea
                       id="website-urls"
+                      className="form-control"
                       rows={4}
                       autoComplete="off"
                       autoCapitalize="off"
@@ -1055,7 +1092,7 @@ export default function Home() {
             )}
 
             {sweepRunning && (
-              <div className="status sweep-live" aria-live="polite">
+              <div className="alert alert-info sweep-live mt-4" aria-live="polite">
                 <p className="countdown">
                   {formatCountdown(sweepRemainingMs)} left
                 </p>
@@ -1068,8 +1105,18 @@ export default function Home() {
                   {sweepFindingsCount === 1 ? "" : "s"} so far
                 </p>
                 <p className="sweep-areas">Covering: {sweepAreasLabel}</p>
-                <div className="progress-bar">
+                <div
+                  className="progress"
+                  role="progressbar"
+                  aria-valuenow={Math.min(
+                    100,
+                    Math.round((sweepElapsedMs / sweepDurationMs) * 100),
+                  )}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div
+                    className="progress-bar"
                     style={{
                       width: `${Math.min(
                         100,
@@ -1091,8 +1138,8 @@ export default function Home() {
             )}
 
             {sweepError && (
-              <div className="error" role="alert">
-                <p>{sweepError}</p>
+              <div className="alert alert-danger mt-4" role="alert">
+                <p className="mb-0">{sweepError}</p>
               </div>
             )}
           </>
@@ -1138,22 +1185,22 @@ export default function Home() {
               {report.findings.length > 0 && (
                 <div className="counts">
                   {report.summary.critical > 0 && (
-                    <span className="count-chip critical">
+                    <span className="badge text-bg-danger">
                       {report.summary.critical} critical
                     </span>
                   )}
                   {report.summary.high > 0 && (
-                    <span className="count-chip high">
+                    <span className="badge text-bg-warning">
                       {report.summary.high} high
                     </span>
                   )}
                   {report.summary.medium > 0 && (
-                    <span className="count-chip medium">
+                    <span className="badge text-bg-primary">
                       {report.summary.medium} medium
                     </span>
                   )}
                   {report.summary.low > 0 && (
-                    <span className="count-chip low">
+                    <span className="badge text-bg-success">
                       {report.summary.low} low
                     </span>
                   )}
@@ -1171,8 +1218,8 @@ export default function Home() {
                 </button>
               </div>
               {shareTooLong && (
-                <div className="share-note">
-                  <p>
+                <div className="alert alert-warning mt-3">
+                  <p className="mb-0">
                     This report is large, so the share link is over ~30 KB and
                     may be too long for some apps to open. Use the downloaded
                     .md report to share it instead.
@@ -1182,7 +1229,7 @@ export default function Home() {
             </section>
 
             {report.findings.length === 0 ? (
-              <div className="empty-state">
+              <div className="alert alert-success text-center mt-4">
                 No issues found in the scanned files.
               </div>
             ) : (
@@ -1190,7 +1237,11 @@ export default function Home() {
                 {report.findings.map((f, i) => (
                   <li className="finding" key={`${f.id}-${f.file}-${f.line}-${i}`}>
                     <div className="finding-head">
-                      <span className={`severity ${f.severity}`}>{f.severity}</span>
+                      <span
+                        className={`badge text-bg-${SEVERITY_BADGE[f.severity]} text-uppercase`}
+                      >
+                        {f.severity}
+                      </span>
                       <span className="finding-title">{f.title}</span>
                     </div>
                     <p className="finding-location">
