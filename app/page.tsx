@@ -23,12 +23,22 @@ interface SeveritySummary {
   total: number;
 }
 
+interface SweepMeta {
+  durationMinutes: number;
+  areas: string[];
+  queriesDone: number;
+  reposChecked: number;
+  filesChecked: number;
+  stoppedReason: string;
+}
+
 interface ScanReport {
   repoUrl: string;
   summary: SeveritySummary;
   findings: VibeFinding[];
   filesScanned: number;
   scannedAt: string;
+  sweep?: SweepMeta;
 }
 
 const SEVERITY_ORDER: Record<VibeSeverity, number> = {
@@ -124,6 +134,15 @@ function reportToMarkdown(report: ScanReport): string {
     `- **Repository:** ${report.repoUrl}`,
     `- **Scanned:** ${report.scannedAt}`,
     `- **Files scanned:** ${report.filesScanned}`,
+    ...(report.sweep
+      ? [
+          `- **Mode:** Timed sweep (${report.sweep.durationMinutes} minutes)`,
+          `- **Areas:** ${report.sweep.areas.join(", ")}`,
+          `- **Code-search queries:** ${report.sweep.queriesDone}`,
+          `- **Repos checked:** ${report.sweep.reposChecked}`,
+          `- **Stopped:** ${report.sweep.stoppedReason}`,
+        ]
+      : []),
     ``,
     `## Summary`,
     ``,
@@ -175,6 +194,115 @@ function downloadText(filename: string, text: string, mime: string) {
 }
 
 // ---------------------------------------------------------------------------
+// Timed sweep
+//
+// User-started only — never automatic, never on page load, no schedule,
+// no cron. The visitor picks a duration (2/5/10/15 minutes) and the
+// areas to cover, presses Start, and the sweep runs until the time is
+// up or they press Stop. Closing the page ends it.
+//
+// GitHub public code: GitHub's code search API needs authentication,
+// so the visitor supplies their OWN fine-grained personal access token
+// (read-only, public repositories). The token lives only in React state
+// — and in sessionStorage only if the visitor ticks "remember in this
+// tab" — and is sent only to api.github.com. It is never logged, never
+// stored by the app, and never appears in a report or share link.
+// Search queries are the literal prefixes from DETECTOR_PATTERNS
+// (sk-proj-, sk-ant-api03-, gsk_, …). Search requests are paced at most
+// one per 2 seconds (GitHub allows 30 code-search requests a minute
+// for authenticated users).
+//
+// Public websites: browsers block cross-site reads (CORS), so the page
+// is fetched through the app's /api/fetch route, which returns text
+// only and stores nothing (see app/api/fetch/route.ts).
+// ---------------------------------------------------------------------------
+
+const SWEEP_DURATIONS = [2, 5, 10, 15] as const;
+type SweepDuration = (typeof SWEEP_DURATIONS)[number];
+
+const AREA_GITHUB = "GitHub public code";
+const AREA_WEBSITES = "Public websites";
+
+const GH_TOKEN_SESSION_KEY = "keysentry-gh-token";
+
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Leading run of regex-literal characters in a detector pattern. */
+function literalPrefix(pattern: string | null): string | null {
+  if (!pattern) return null;
+  const m = pattern.match(/^[A-Za-z0-9._-]+/);
+  return m ? m[0] : null;
+}
+
+/**
+ * Code-search queries for the sweep, derived from DETECTOR_PATTERNS.
+ * Skipped: patterns with no literal prefix (Together AI's 64-hex
+ * pattern; Mistral/Cohere are entropy-only), and "sk-" alone, which is
+ * too broad — legacy OpenAI and DeepSeek keys share it, so searching
+ * it would flood the results. Those keys are still detected by the
+ * scanner in any file the sweep fetches.
+ */
+const SWEEP_QUERIES: string[] = (() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const det of DETECTOR_PATTERNS) {
+    const prefix = literalPrefix(det.pattern);
+    if (!prefix || prefix === "sk-") continue;
+    if (seen.has(prefix)) continue;
+    seen.add(prefix);
+    out.push(prefix);
+  }
+  return out;
+})();
+
+interface CodeSearchItem {
+  path: string;
+  repository: { full_name: string; default_branch: string };
+}
+
+interface CodeSearchResponse {
+  items?: CodeSearchItem[];
+}
+
+interface SweepRuntime {
+  cancelled: boolean;
+  done: boolean;
+  controller: AbortController | null;
+  timer: ReturnType<typeof setInterval> | null;
+  findings: VibeFinding[];
+  fingerprints: Set<string>;
+  configKeys: Set<string>;
+  filesChecked: number;
+  repos: Set<string>;
+  queriesDone: number;
+  startedAt: number;
+  durationMs: number;
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -190,6 +318,36 @@ export default function Home() {
   const [shareTooLong, setShareTooLong] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // --- Timed sweep state ---
+  const [mode, setMode] = useState<"repo" | "sweep">("repo");
+  const [durationMin, setDurationMin] = useState<SweepDuration>(5);
+  const [areaGithub, setAreaGithub] = useState(true);
+  const [areaWebsites, setAreaWebsites] = useState(false);
+  const [ghToken, setGhToken] = useState("");
+  const [rememberToken, setRememberToken] = useState(false);
+  const [websiteInput, setWebsiteInput] = useState("");
+  const [sweepRunning, setSweepRunning] = useState(false);
+  const [sweepElapsedMs, setSweepElapsedMs] = useState(0);
+  const [sweepFiles, setSweepFiles] = useState(0);
+  const [sweepRepos, setSweepRepos] = useState(0);
+  const [sweepQueries, setSweepQueries] = useState(0);
+  const [sweepFindingsCount, setSweepFindingsCount] = useState(0);
+  const [sweepError, setSweepError] = useState<string | null>(null);
+  const sweepRef = useRef<SweepRuntime>({
+    cancelled: false,
+    done: false,
+    controller: null,
+    timer: null,
+    findings: [],
+    fingerprints: new Set(),
+    configKeys: new Set(),
+    filesChecked: 0,
+    repos: new Set(),
+    queriesDone: 0,
+    startedAt: 0,
+    durationMs: 0,
+  });
+
   // On load, render a shared report from the URL hash (#r=...).
   useEffect(() => {
     if (!window.location.hash.startsWith("#r=")) return;
@@ -198,9 +356,45 @@ export default function Home() {
       decoded.findings = sortFindings(decoded.findings);
       setReport(decoded);
       setSharedView(true);
+      if (decoded.sweep) setMode("sweep");
     } else {
       setBadLink(true);
     }
+  }, []);
+
+  // Restore a remembered GitHub token for this tab only (sessionStorage).
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(GH_TOKEN_SESSION_KEY);
+      if (saved) {
+        setGhToken(saved);
+        setRememberToken(true);
+      }
+    } catch {
+      // Storage unavailable — the token field just starts empty.
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (rememberToken && ghToken) {
+        sessionStorage.setItem(GH_TOKEN_SESSION_KEY, ghToken);
+      } else if (!rememberToken) {
+        sessionStorage.removeItem(GH_TOKEN_SESSION_KEY);
+      }
+    } catch {
+      // Storage unavailable — ignore.
+    }
+  }, [rememberToken, ghToken]);
+
+  // Stop any running sweep if the page is left.
+  useEffect(() => {
+    return () => {
+      const ref = sweepRef.current;
+      ref.cancelled = true;
+      if (ref.timer) clearInterval(ref.timer);
+      ref.controller?.abort();
+    };
   }, []);
 
   const runScan = useCallback(async () => {
@@ -258,21 +452,298 @@ export default function Home() {
     }
   }, [repoInput]);
 
-  const reset = useCallback(() => {
+  // --- Timed sweep engine ---
+
+  /** Scan one fetched file/page and fold its findings into the sweep. */
+  const scanAndCollect = useCallback(
+    async (displayName: string, text: string, sourceLabel: string) => {
+      const ref = sweepRef.current;
+      const secrets = await scanVibeFileSecrets(
+        displayName,
+        text,
+        DETECTOR_PATTERNS,
+      );
+      const configs = checkVibeFile(displayName, text);
+      const kept: VibeFinding[] = [];
+      for (const f of [...secrets, ...configs]) {
+        if (f.id === "vibe-leaked-secret" && f.fingerprint) {
+          if (ref.fingerprints.has(f.fingerprint)) continue;
+          ref.fingerprints.add(f.fingerprint);
+        } else {
+          const key = `${f.id}|${f.file}|${f.line}`;
+          if (ref.configKeys.has(key)) continue;
+          ref.configKeys.add(key);
+        }
+        // Rewrite the file label so the report shows where it came from.
+        kept.push({ ...f, file: sourceLabel });
+      }
+      ref.filesChecked += 1;
+      setSweepFiles(ref.filesChecked);
+      if (kept.length > 0) {
+        ref.findings.push(...kept);
+        setSweepFindingsCount(ref.findings.length);
+      }
+    },
+    [],
+  );
+
+  /** GitHub code-search worker: cycles the literal-prefix queries. */
+  const runGithubSweep = useCallback(
+    async (token: string, signal: AbortSignal) => {
+      const ref = sweepRef.current;
+      let qi = 0;
+      while (!ref.cancelled) {
+        const q = SWEEP_QUERIES[qi % SWEEP_QUERIES.length];
+        qi++;
+        const res = await fetch(
+          `https://api.github.com/search/code?q=${encodeURIComponent(q)}&per_page=10`,
+          {
+            headers: {
+              Accept: "application/vnd.github+json",
+              Authorization: `Bearer ${token}`,
+            },
+            signal,
+          },
+        );
+        ref.queriesDone += 1;
+        setSweepQueries(ref.queriesDone);
+        if (res.status === 401) {
+          throw new Error(
+            "That GitHub token was rejected — check it is a fine-grained token with public-repository read access.",
+          );
+        }
+        if (res.status === 403 || res.status === 429) {
+          const reset = res.headers.get("x-ratelimit-reset");
+          const when = reset
+            ? ` It resets around ${new Date(Number(reset) * 1000).toLocaleTimeString()}.`
+            : "";
+          throw new Error(
+            `GitHub rate limit reached — try again later.${when}`,
+          );
+        }
+        if (!res.ok) {
+          throw new Error(`GitHub code search failed (HTTP ${res.status}).`);
+        }
+        const data = (await res.json()) as CodeSearchResponse;
+        for (const item of data.items ?? []) {
+          if (ref.cancelled) return;
+          const repoFull = item.repository.full_name;
+          const branch = item.repository.default_branch;
+          const rawUrl = `https://raw.githubusercontent.com/${repoFull}/${branch}/${item.path}`;
+          try {
+            const fileRes = await fetch(rawUrl, { signal });
+            if (!fileRes.ok) continue;
+            const text = await fileRes.text();
+            if (new TextEncoder().encode(text).length > 200 * 1024) continue;
+            ref.repos.add(repoFull);
+            setSweepRepos(ref.repos.size);
+            await scanAndCollect(
+              item.path,
+              text,
+              `${repoFull}/${item.path}`,
+            );
+          } catch {
+            // Skip unreadable files and keep going.
+            continue;
+          }
+        }
+        // Pace the searches: at most one per 2 seconds.
+        try {
+          await sleep(2000, signal);
+        } catch {
+          return;
+        }
+      }
+    },
+    [scanAndCollect],
+  );
+
+  /** Public-websites worker: cycles the visitor's URLs via /api/fetch. */
+  const runWebsiteSweep = useCallback(
+    async (urls: string[], signal: AbortSignal) => {
+      const ref = sweepRef.current;
+      let i = 0;
+      while (!ref.cancelled) {
+        const url = urls[i % urls.length];
+        i++;
+        try {
+          const res = await fetch(
+            `/api/fetch?url=${encodeURIComponent(url)}`,
+            { signal },
+          );
+          if (!res.ok) continue;
+          const text = await res.text();
+          await scanAndCollect(url, text, url);
+        } catch {
+          // Skip a failed fetch and keep going.
+          continue;
+        }
+        try {
+          await sleep(1000, signal);
+        } catch {
+          return;
+        }
+      }
+    },
+    [scanAndCollect],
+  );
+
+  const finishSweep = useCallback(
+    (reason: string) => {
+      const ref = sweepRef.current;
+      if (ref.done) return;
+      ref.done = true;
+      ref.cancelled = true;
+      if (ref.timer) {
+        clearInterval(ref.timer);
+        ref.timer = null;
+      }
+      ref.controller?.abort();
+      const findings = sortFindings(ref.findings);
+      const areas: string[] = [];
+      if (areaGithub) areas.push(AREA_GITHUB);
+      if (areaWebsites) areas.push(AREA_WEBSITES);
+      setReport({
+        repoUrl: "Timed sweep",
+        summary: summarize(findings),
+        findings,
+        filesScanned: ref.filesChecked,
+        scannedAt: new Date().toISOString(),
+        sweep: {
+          durationMinutes: durationMin,
+          areas,
+          queriesDone: ref.queriesDone,
+          reposChecked: ref.repos.size,
+          filesChecked: ref.filesChecked,
+          stoppedReason: reason,
+        },
+      });
+      setSweepRunning(false);
+    },
+    [areaGithub, areaWebsites, durationMin],
+  );
+
+  const startSweep = useCallback(async () => {
+    if (!areaGithub && !areaWebsites) {
+      setSweepError("Pick at least one area: GitHub public code or public websites.");
+      return;
+    }
+    const token = ghToken.trim();
+    if (areaGithub && !token) {
+      setSweepError(
+        "GitHub code search needs your own free read-only token — paste it above.",
+      );
+      return;
+    }
+    const urls = websiteInput
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (areaWebsites) {
+      if (urls.length === 0) {
+        setSweepError("Paste at least one public website URL, one per line.");
+        return;
+      }
+      const bad = urls.find((u) => {
+        try {
+          const parsed = new URL(u);
+          return parsed.protocol !== "http:" && parsed.protocol !== "https:";
+        } catch {
+          return true;
+        }
+      });
+      if (bad) {
+        setSweepError(`That is not a valid http(s) URL: ${bad}`);
+        return;
+      }
+    }
+    const ref = sweepRef.current;
+    if (ref.timer) {
+      clearInterval(ref.timer);
+      ref.timer = null;
+    }
+    ref.cancelled = false;
+    ref.done = false;
+    ref.controller = new AbortController();
+    ref.findings = [];
+    ref.fingerprints = new Set();
+    ref.configKeys = new Set();
+    ref.filesChecked = 0;
+    ref.repos = new Set();
+    ref.queriesDone = 0;
+    ref.startedAt = Date.now();
+    ref.durationMs = durationMin * 60 * 1000;
+    setSweepError(null);
     setReport(null);
     setSharedView(false);
-    setError(null);
-    setPhase("idle");
-    setProgress(null);
     setCopied(false);
     setShareTooLong(false);
-    setBadLink(false);
-    setRepoInput("");
-    if (window.location.hash.startsWith("#r=")) {
-      history.replaceState(null, "", window.location.pathname);
+    setSweepFiles(0);
+    setSweepRepos(0);
+    setSweepQueries(0);
+    setSweepFindingsCount(0);
+    setSweepElapsedMs(0);
+    setSweepRunning(true);
+    ref.timer = setInterval(() => {
+      const elapsed = Date.now() - ref.startedAt;
+      setSweepElapsedMs(elapsed);
+      if (elapsed >= ref.durationMs) finishSweep("Time up");
+    }, 1000);
+    try {
+      await Promise.all([
+        areaGithub
+          ? runGithubSweep(token, ref.controller.signal)
+          : Promise.resolve(),
+        areaWebsites
+          ? runWebsiteSweep(urls, ref.controller.signal)
+          : Promise.resolve(),
+      ]);
+      if (!ref.cancelled) finishSweep("Time up");
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "The sweep stopped.";
+      if (!ref.cancelled) finishSweep(message);
     }
-    inputRef.current?.focus();
-  }, []);
+  }, [
+    areaGithub,
+    areaWebsites,
+    durationMin,
+    ghToken,
+    websiteInput,
+    runGithubSweep,
+    runWebsiteSweep,
+    finishSweep,
+  ]);
+
+  const stopSweep = useCallback(() => {
+    finishSweep("Stopped by you");
+  }, [finishSweep]);
+
+  const reset = useCallback(
+    (toMode?: "repo" | "sweep") => {
+      if (toMode) setMode(toMode);
+      setReport(null);
+      setSharedView(false);
+      setError(null);
+      setPhase("idle");
+      setProgress(null);
+      setCopied(false);
+      setShareTooLong(false);
+      setBadLink(false);
+      setRepoInput("");
+      setSweepError(null);
+      setSweepElapsedMs(0);
+      setSweepFiles(0);
+      setSweepRepos(0);
+      setSweepQueries(0);
+      setSweepFindingsCount(0);
+      if (window.location.hash.startsWith("#r=")) {
+        history.replaceState(null, "", window.location.pathname);
+      }
+      inputRef.current?.focus();
+    },
+    [],
+  );
 
   const copyShareLink = useCallback(async () => {
     if (!report) return;
@@ -301,7 +772,11 @@ export default function Home() {
 
   const downloadReport = useCallback(() => {
     if (!report) return;
-    const slug = report.repoUrl.replace("https://github.com/", "").replace("/", "-");
+    const slug = report.sweep
+      ? "timed-sweep"
+      : report.repoUrl
+          .replace("https://github.com/", "")
+          .replace("/", "-");
     downloadText(
       `keysentry-scan-${slug}.md`,
       reportToMarkdown(report),
@@ -310,12 +785,20 @@ export default function Home() {
   }, [report]);
 
   const scanning = phase === "scanning";
+  const sweepDurationMs = durationMin * 60 * 1000;
+  const sweepRemainingMs = Math.max(0, sweepDurationMs - sweepElapsedMs);
+  const sweepAreasLabel = [
+    areaGithub ? AREA_GITHUB : null,
+    areaWebsites ? AREA_WEBSITES : null,
+  ]
+    .filter(Boolean)
+    .join(" + ");
 
   return (
     <div className="page">
       <header className="site-header">
         <div className="site-header-inner">
-          <a className="brand" href="#" onClick={(e) => { e.preventDefault(); reset(); }}>
+          <a className="brand" href="#" onClick={(e) => { e.preventDefault(); reset("repo"); }}>
             KeySentry <span>Scanner</span>
           </a>
           <span className="header-tag">Free leaked API key scanner</span>
@@ -323,7 +806,30 @@ export default function Home() {
       </header>
 
       <main className="main">
-        {!report && (
+        <div className="mode-toggle" role="tablist" aria-label="Scan mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "repo"}
+            className={mode === "repo" ? "active" : ""}
+            onClick={() => setMode("repo")}
+            disabled={sweepRunning}
+          >
+            Scan a repo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "sweep"}
+            className={mode === "sweep" ? "active" : ""}
+            onClick={() => setMode("sweep")}
+            disabled={sweepRunning}
+          >
+            Timed sweep
+          </button>
+        </div>
+
+        {!report && mode === "repo" && (
           <>
             <section className="hero">
               <h1>Check a public repo for leaked API keys — free.</h1>
@@ -404,19 +910,230 @@ export default function Home() {
           </>
         )}
 
+        {!report && mode === "sweep" && (
+          <>
+            <section className="hero">
+              <h1>Run a timed sweep across the public areas.</h1>
+              <p>
+                Pick a time — <strong>2, 5, 10 or 15 minutes</strong> — and
+                the areas to cover. You start it, it stops when the time is
+                up or you press Stop. <strong>Nothing runs on its own</strong>
+                : no schedule, no background job, nothing after you close
+                the page.
+              </p>
+            </section>
+
+            {!sweepRunning && (
+              <div className="sweep-form">
+                <div className="field">
+                  <span className="field-label" id="duration-label">
+                    How long should it run?
+                  </span>
+                  <div
+                    className="duration-picker"
+                    role="group"
+                    aria-labelledby="duration-label"
+                  >
+                    {SWEEP_DURATIONS.map((minutes) => (
+                      <button
+                        key={minutes}
+                        type="button"
+                        className={durationMin === minutes ? "active" : ""}
+                        aria-pressed={durationMin === minutes}
+                        onClick={() => setDurationMin(minutes)}
+                      >
+                        {minutes} min
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="field">
+                  <span className="field-label" id="areas-label">
+                    Which public areas?
+                  </span>
+                  <div className="area-list" role="group" aria-labelledby="areas-label">
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={areaGithub}
+                        onChange={(e) => setAreaGithub(e.target.checked)}
+                      />
+                      <span>
+                        <strong>{AREA_GITHUB}</strong> — searches public code
+                        on GitHub for leaked keys
+                      </span>
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={areaWebsites}
+                        onChange={(e) => setAreaWebsites(e.target.checked)}
+                      />
+                      <span>
+                        <strong>{AREA_WEBSITES}</strong> — fetches pages from
+                        public websites you list and scans their text
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {areaGithub && (
+                  <div className="field">
+                    <label className="field-label" htmlFor="gh-token">
+                      Your GitHub token
+                    </label>
+                    <input
+                      id="gh-token"
+                      type="password"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      placeholder="Paste a fine-grained read-only token"
+                      value={ghToken}
+                      onChange={(e) => setGhToken(e.target.value)}
+                    />
+                    <p className="token-note">
+                      GitHub code search needs your own free read-only token
+                      — it stays in your browser and is sent only to
+                      api.github.com, never to any other server.{" "}
+                      <a
+                        href="https://github.com/settings/personal-access-tokens/new"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Create a fine-grained token
+                      </a>{" "}
+                      with public-repository read access.
+                    </p>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={rememberToken}
+                        onChange={(e) => setRememberToken(e.target.checked)}
+                      />
+                      <span>Remember this token in this browser tab only</span>
+                    </label>
+                  </div>
+                )}
+
+                {areaWebsites && (
+                  <div className="field">
+                    <label className="field-label" htmlFor="website-urls">
+                      Public website URLs — one per line
+                    </label>
+                    <textarea
+                      id="website-urls"
+                      rows={4}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      placeholder={"https://example.com\nhttps://example.org/about"}
+                      value={websiteInput}
+                      onChange={(e) => setWebsiteInput(e.target.value)}
+                    />
+                    <p className="hint">
+                      Pages are fetched through the app&apos;s server relay,
+                      which returns text only and stores nothing. Localhost
+                      and private addresses are refused.
+                    </p>
+                  </div>
+                )}
+
+                <button
+                  className="btn btn-primary"
+                  type="button"
+                  onClick={() => void startSweep()}
+                >
+                  Start {durationMin}-minute sweep
+                </button>
+                <p className="hint">
+                  GitHub allows 30 code searches a minute with a token, so
+                  searches are paced at one per 2 seconds.
+                </p>
+              </div>
+            )}
+
+            {sweepRunning && (
+              <div className="status sweep-live" aria-live="polite">
+                <p className="countdown">
+                  {formatCountdown(sweepRemainingMs)} left
+                </p>
+                <p>
+                  {formatCountdown(sweepElapsedMs)} elapsed · {sweepFiles}{" "}
+                  file{sweepFiles === 1 ? "" : "s"} checked · {sweepRepos}{" "}
+                  repo{sweepRepos === 1 ? "" : "s"} · {sweepQueries} code
+                  search{sweepQueries === 1 ? "" : "es"} ·{" "}
+                  {sweepFindingsCount} finding
+                  {sweepFindingsCount === 1 ? "" : "s"} so far
+                </p>
+                <p className="sweep-areas">Covering: {sweepAreasLabel}</p>
+                <div className="progress-bar">
+                  <div
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((sweepElapsedMs / sweepDurationMs) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="btn-row">
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={stopSweep}
+                  >
+                    Stop sweep
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {sweepError && (
+              <div className="error" role="alert">
+                <p>{sweepError}</p>
+              </div>
+            )}
+          </>
+        )}
+
         {report && (
           <>
             <section className="summary" aria-label="Scan summary">
               <h2>
-                {sharedView ? "Shared scan report" : "Scan complete"} —{" "}
+                {report.sweep
+                  ? "Sweep complete"
+                  : sharedView
+                    ? "Shared scan report"
+                    : "Scan complete"}{" "}
+                —{" "}
                 {report.findings.length === 0
                   ? "no issues found"
                   : `${report.summary.total} finding${report.summary.total === 1 ? "" : "s"}`}
               </h2>
               <p className="meta">
-                {report.repoUrl} · {report.filesScanned} file
-                {report.filesScanned === 1 ? "" : "s"} scanned ·{" "}
-                {new Date(report.scannedAt).toLocaleString()}
+                {report.sweep ? (
+                  <>
+                    Timed sweep · {report.sweep.durationMinutes} min ·{" "}
+                    {report.sweep.areas.join(" + ")} ·{" "}
+                    {report.filesScanned} file
+                    {report.filesScanned === 1 ? "" : "s"} checked ·{" "}
+                    {new Date(report.scannedAt).toLocaleString()}
+                    <br />
+                    Stopped: {report.sweep.stoppedReason} ·{" "}
+                    {report.sweep.queriesDone} code search
+                    {report.sweep.queriesDone === 1 ? "" : "es"} ·{" "}
+                    {report.sweep.reposChecked} repo
+                    {report.sweep.reposChecked === 1 ? "" : "s"}
+                  </>
+                ) : (
+                  <>
+                    {report.repoUrl} · {report.filesScanned} file
+                    {report.filesScanned === 1 ? "" : "s"} scanned ·{" "}
+                    {new Date(report.scannedAt).toLocaleString()}
+                  </>
+                )}
               </p>
               {report.findings.length > 0 && (
                 <div className="counts">
@@ -449,8 +1166,8 @@ export default function Home() {
                 <button className="btn btn-secondary" type="button" onClick={downloadReport}>
                   Download report (.md)
                 </button>
-                <button className="btn btn-secondary" type="button" onClick={reset}>
-                  Scan another repo
+                <button className="btn btn-secondary" type="button" onClick={() => reset()}>
+                  {report.sweep ? "Run another sweep" : "Scan another repo"}
                 </button>
               </div>
               {shareTooLong && (
@@ -513,9 +1230,17 @@ export default function Home() {
         <div className="site-footer-inner">
           <p>
             Keys are shown masked (first 4 characters only) and never leave
-            your browser. The scan runs entirely in your browser — nothing is
-            uploaded, stored, or tracked. No account, no limits.
+            your browser. The repo scan runs entirely in your browser —
+            nothing is uploaded, stored, or tracked. No account, no limits.
           </p>
+          {mode === "sweep" && (
+            <p>
+              In a Timed sweep, website pages are fetched through the
+              app&apos;s server relay, which returns text only, stores
+              nothing, and refuses localhost and private addresses. Your
+              GitHub token goes only to GitHub, and only if you paste it in.
+            </p>
+          )}
           <p>
             KeySentry Scanner is the free scanner from KeySentry. The
             KeySentry business app adds vault, monitoring, alerts, and team

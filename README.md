@@ -1,7 +1,8 @@
 # KeySentry Scanner
 
-Free leaked API key scanner for public GitHub repos. A standalone product:
-paste a public repo URL and it checks for leaked AI API keys and common
+Free leaked API key scanner for public GitHub repos, plus a user-started
+Timed sweep across public code and websites. A standalone product: paste
+a public repo URL and it checks for leaked AI API keys and common
 vibe-code security mistakes, with plain-language fixes. Keys are shown
 masked (first 4 characters only).
 
@@ -29,15 +30,48 @@ The business app lives in `~/workspace/key-sentry/` (repo
 ```bash
 npm install
 npm run dev      # http://localhost:3000
-npm run build    # static export to out/ — serve with any static host, e.g. npx serve out
+npm run build    # normal Next.js build (.next) — serve with `npm run start`
 ```
+
+## Timed sweep
+
+A second mode on the same page, started by the visitor only — never
+automatic, never on page load, no schedule, no cron, nothing after the
+page is closed. The visitor picks a duration (2, 5, 10 or 15 minutes)
+and the areas to cover, presses Start, and the sweep runs until the
+time is up or they press Stop. Results reuse the same findings list,
+severity summary, share link, and `.md` download (the report records
+the duration, areas, and counts).
+
+- **GitHub public code** — searches public code via GitHub's code
+  search API for the literal key prefixes from `DETECTOR_PATTERNS`
+  (`sk-proj-`, `sk-ant-api03-`, `gsk_`, `hf_`, `r8_`, …). Code search
+  needs authentication, so the visitor pastes their OWN fine-grained
+  personal access token (read-only, public repositories). The token
+  lives only in React state — and in `sessionStorage` only if they tick
+  "remember in this tab" — is sent only to `api.github.com`, and never
+  appears in a report, share link, or download. Search requests are
+  paced at most one per 2 seconds (GitHub allows 30 code searches a
+  minute for authenticated users). On a 403/429 the sweep stops with a
+  plain-language rate-limit message. Each search hit's file is fetched
+  from `raw.githubusercontent.com` and scanned with the same engine.
+- **Public websites** — the visitor lists public website URLs (one per
+  line). Browsers block cross-site reads (CORS), so each page is
+  fetched through `GET /api/fetch?url=…`, which returns text only.
+  The route (`app/api/fetch/route.ts`) allows http/https only, refuses
+  localhost and private / loopback / link-local addresses (re-checked
+  on every redirect), follows at most 3 redirects, times out after 10
+  seconds, caps the response at 500 KB, and refuses non-text content.
+  It stores nothing and logs no page content. The URL rules live in
+  the testable module `lib/fetch-guard.ts`.
 
 ## Architecture
 
-- **Fully static** (`output: "export"` in `next.config.ts`). There is no
-  server and no API routes. The whole scan runs in the visitor's browser.
-- **Fetch layer** (`lib/github.ts`): uses only the unauthenticated public
-  GitHub API plus `raw.githubusercontent.com`. No token, no account.
+- **Normal Next.js app** (no `output: "export"` — the `/api/fetch`
+  route needs a server function). No environment variables are needed.
+- **Repo scan** (`lib/github.ts` + `lib/scanner.ts`): runs entirely in
+  the visitor's browser, using only the unauthenticated public GitHub
+  API plus `raw.githubusercontent.com`. No token, no account.
   - GitHub's unauthenticated limit — **60 requests/hour per visitor's IP**
     — applies. The app surfaces GitHub's reset time when the limit is hit.
   - Bounded: at most 25 files, 200 KB each, text files only.
@@ -73,3 +107,14 @@ The smoke test checks, on fixture text only (never a real key):
 a synthetic high-entropy fake key in a fake `.env` produces a
 leaked-secret finding, an example key containing `testfake` produces none,
 and `checkVibeFile` flags a committed `.env` file.
+
+```bash
+npx tsc lib/fetch-guard.ts tests/fetch-guard-smoke.ts --outDir /tmp/fetch-guard-smoke \
+  --module commonjs --target es2022 --esModuleInterop --skipLibCheck
+node /tmp/fetch-guard-smoke/tests/fetch-guard-smoke.js
+```
+
+The fetch-guard smoke test checks the `/api/fetch` URL rules with no
+network: `https://example.com` is allowed; `localhost`, `127.0.0.1`,
+`192.168.1.1`, `10.0.0.5`, `169.254.169.254`, and `ftp://example.com`
+are all refused.
