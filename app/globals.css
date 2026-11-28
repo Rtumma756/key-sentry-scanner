@@ -30,31 +30,31 @@
   --bs-link-hover-color: #1d4ed8;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b1220;
-    --surface: #111c33;
-    --surface-muted: #1a2a47;
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --border: #24344f;
-    --accent: #60a5fa;
-    --accent-hover: #93c5fd;
-    --accent-soft: #1e3a5f;
-    --danger: #f87171;
-    --danger-bg: #2a1215;
-    --warn: #fbbf24;
-    --warn-bg: #2a2111;
-    --ok: #4ade80;
-    --ok-bg: #122b1a;
-    --code-bg: #1a2a47;
-    --shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
-  }
-}
-
-/* Bootstrap dark mode follows `data-bs-theme` on <html>, set by the
-   theme script in layout.tsx from the visitor's system setting. */
+/* Dark palette lives under [data-bs-theme="dark"] so a manual
+   light/dark choice in the header wins over the system setting.
+   The pre-paint script in layout.tsx sets data-bs-theme before
+   first paint, so there is no light/dark flash. */
 [data-bs-theme="dark"] {
+  --bg: #0b1220;
+  --surface: #111c33;
+  --surface-muted: #1a2a47;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --border: #24344f;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: #1e3a5f;
+  --danger: #f87171;
+  --danger-bg: #2a1215;
+  --warn: #fbbf24;
+  --warn-bg: #2a2111;
+  --ok: #4ade80;
+  --ok-bg: #122b1a;
+  --code-bg: #1a2a47;
+  --shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
+
+  /* Bootstrap theme: point its variables at this site's palette so
+     Bootstrap buttons, inputs, badges and alerts match the design. */
   --bs-primary: #60a5fa;
   --bs-primary-rgb: 96, 165, 250;
   --bs-body-bg: #0b1220;
@@ -273,77 +273,6 @@ textarea {
   flex-wrap: wrap;
 }
 
-/* Findings */
-
-.findings {
-  margin-top: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  list-style: none;
-  padding: 0;
-}
-
-.finding {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  padding: 16px;
-  overflow-wrap: anywhere;
-}
-
-.finding-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
-.finding-title {
-  font-weight: 700;
-}
-
-.finding-location {
-  color: var(--muted);
-  font-size: 14px;
-  margin: 0 0 8px;
-}
-
-.finding-location code,
-.masked-value code,
-.evidence code {
-  font-family:
-    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
-    monospace;
-  font-size: 0.9em;
-}
-
-.masked-value {
-  margin: 0 0 8px;
-  font-size: 14px;
-}
-
-.evidence {
-  background: var(--code-bg);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin: 0 0 10px;
-  font-size: 14px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.fix {
-  margin: 0;
-  font-size: 15px;
-}
-
-.fix-label {
-  font-weight: 700;
-}
-
 /* Footer */
 
 .site-footer {
@@ -363,6 +292,420 @@ textarea {
   margin: 0 0 6px;
 }
 
-.site-footer-inner p:last-child {
+/* ------------------------------------------------------------------ */
+/* UI/UX upgrade: app shell, steps, toasts, findings table, drawer,   */
+/* print. Bootstrap 5.3 stays the styling base; these are small       */
+/* custom additions on top of it.                                      */
+/* ------------------------------------------------------------------ */
+
+/* Visible keyboard focus everywhere (Bootstrap's own focus ring is
+   subtle on custom surfaces). */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Smooth state changes on interactive elements. */
+.btn,
+.form-control,
+.badge,
+.findings-row,
+.step {
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+/* Sticky app-shell header. */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 1020;
+  backdrop-filter: blur(6px);
+}
+
+.site-header-inner {
+  align-items: center;
+  gap: 16px;
+}
+
+.header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.theme-toggle svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* Step flow: Paste repo → Scan → Review report → Share. */
+.steps {
+  display: flex;
+  gap: 4px;
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 12px;
+  flex: none;
+}
+
+.step.done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.step.done .step-num {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.step.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.step.active .step-num {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (max-width: 576px) {
+  .step-label {
+    display: none;
+  }
+  .step {
+    padding: 6px 8px;
+  }
+}
+
+/* Toasts: fixed bottom-right, Bootstrap toast look, no JS needed. */
+.toast-container {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1080;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+}
+
+.app-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  animation: toast-in 0.2s ease;
+}
+
+.app-toast .toast-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+  background: var(--ok);
+}
+
+.app-toast.toast-info .toast-dot {
+  background: var(--accent);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Findings toolbar + table. */
+.findings-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.findings-toolbar .form-control {
+  max-width: 420px;
+}
+
+.filter-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.filter-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.findings-table-wrap {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.findings-table {
   margin-bottom: 0;
 }
+
+.findings-table th {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--surface-muted);
+  white-space: nowrap;
+}
+
+.findings-table td {
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.findings-row {
+  cursor: pointer;
+}
+
+.findings-row:hover {
+  background: var(--surface-muted);
+}
+
+.findings-row .finding-file {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  font-size: 0.9em;
+}
+
+.findings-count {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 12px 2px 0;
+}
+
+.sortable-th {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.sortable-th:hover {
+  color: var(--text);
+}
+
+/* Finding detail drawer (Bootstrap offcanvas, driven by React state). */
+.finding-drawer {
+  width: min(480px, 100vw);
+}
+
+.finding-drawer .offcanvas-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  font-size: 14px;
+  margin: 0;
+}
+
+.drawer-meta dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.drawer-meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-meta dd code {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  font-size: 0.9em;
+}
+
+.evidence {
+  background: var(--code-bg);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.evidence code {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  font-size: 0.9em;
+}
+
+.fix {
+  margin: 0;
+  font-size: 15px;
+}
+
+.fix-label {
+  font-weight: 700;
+}
+
+/* Live progress: elapsed time next to the stage line. */
+.progress-elapsed {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Sweep: list the websites being cycled, one per line. */
+.sweep-targets {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.sweep-targets code {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  font-size: 0.9em;
+}
+
+/* Print: only the report survives — hide chrome, forms and buttons,
+   and show the full print-only findings list (the on-screen table
+   rows open their fix in a drawer, which cannot print). */
+.print-report {
+  display: none;
+}
+
+@media print {
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .site-header,
+  .site-footer,
+  .scan-form,
+  .sweep-form,
+  .findings-toolbar,
+  .findings-table-wrap,
+  .toast-container,
+  .btn-row,
+  .steps,
+  .no-print {
+    display: none !important;
+  }
+
+  .main {
+    max-width: none;
+    padding: 0;
+  }
+
+  .summary {
+    box-shadow: none;
+    border: 1px solid #999;
+    margin-top: 0;
+  }
+
+  .print-report {
+    display: block !important;
+  }
+
+  .print-finding {
+    border-top: 1px solid #999;
+    padding: 10px 0;
+    break-inside: avoid;
+  }
+
+  .print-finding h3 {
+    font-size: 15px;
+    margin: 0 0 4px;
+  }
+
+  .print-finding p {
+    font-size: 13px;
+    margin: 0 0 4px;
+  }
+
+  .print-finding code {
+    font-size: 12px;
+  }
+}
+

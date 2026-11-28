@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRepoFiles, type RepoScanProgress } from "../lib/github";
 import {
   DETECTOR_PATTERNS,
@@ -30,6 +30,14 @@ interface SweepMeta {
   reposChecked: number;
   filesChecked: number;
   stoppedReason: string;
+  /** Public website URLs the sweep cycled through (empty for GitHub-only sweeps). */
+  websites: string[];
+}
+
+interface Toast {
+  id: number;
+  message: string;
+  kind: "ok" | "info";
 }
 
 interface ScanReport {
@@ -147,6 +155,11 @@ function reportToMarkdown(report: ScanReport): string {
       ? [
           `- **Mode:** Timed sweep (${report.sweep.durationMinutes} minutes)`,
           `- **Areas:** ${report.sweep.areas.join(", ")}`,
+          ...((report.sweep.websites ?? []).length > 0
+            ? [
+                `- **Websites scanned:** ${(report.sweep.websites ?? []).join(", ")}`,
+              ]
+            : []),
           `- **Code-search queries:** ${report.sweep.queriesDone}`,
           `- **Repos checked:** ${report.sweep.reposChecked}`,
           `- **Stopped:** ${report.sweep.stoppedReason}`,
@@ -309,6 +322,8 @@ interface SweepRuntime {
   queriesDone: number;
   startedAt: number;
   durationMs: number;
+  /** Website URLs this sweep cycles through (for the summary). */
+  websites: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +340,79 @@ export default function Home() {
   const [badLink, setBadLink] = useState(false);
   const [copied, setCopied] = useState(false);
   const [shareTooLong, setShareTooLong] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // --- Toasts (small confirmations, auto-dismissed) ---
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastIdRef = useRef(0);
+  const pushToast = useCallback((message: string, kind: Toast["kind"] = "ok") => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev.slice(-2), { id, message, kind }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  // --- Theme: manual light/dark toggle, persisted; "system" follows the OS ---
+  const THEME_KEY = "keysentry-theme";
+  const [themeChoice, setThemeChoice] = useState<"system" | "light" | "dark">("system");
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(THEME_KEY);
+      if (stored === "light" || stored === "dark" || stored === "system") {
+        setThemeChoice(stored);
+      }
+    } catch {
+      // Storage unavailable — follow the system setting.
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const effectiveDark =
+    themeChoice === "dark" || (themeChoice === "system" && systemDark);
+  const toggleTheme = useCallback(() => {
+    const next = effectiveDark ? "light" : "dark";
+    setThemeChoice(next);
+    try {
+      window.localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Storage unavailable — the choice just applies for this visit.
+    }
+    document.documentElement.setAttribute("data-bs-theme", next);
+  }, [effectiveDark]);
+
+  // --- Repo-scan elapsed time (live progress) ---
+  const [scanElapsedMs, setScanElapsedMs] = useState(0);
+  const scanStartedAtRef = useRef(0);
+  useEffect(() => {
+    if (phase !== "scanning") return;
+    const timer = window.setInterval(() => {
+      setScanElapsedMs(Date.now() - scanStartedAtRef.current);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [phase]);
+
+  // --- Findings table: search, filters, sort, detail drawer ---
+  const [findQuery, setFindQuery] = useState("");
+  const [sevFilter, setSevFilter] = useState<"all" | VibeSeverity>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "secret" | "config">("all");
+  const [sortBy, setSortBy] = useState<"severity" | "file" | "title">("severity");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [selectedFinding, setSelectedFinding] = useState<VibeFinding | null>(null);
+  // Escape closes the detail drawer.
+  useEffect(() => {
+    if (!selectedFinding) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedFinding(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedFinding]);
 
   // --- Timed sweep state ---
   const [mode, setMode] = useState<"repo" | "sweep">("repo");
@@ -355,6 +442,7 @@ export default function Home() {
     queriesDone: 0,
     startedAt: 0,
     durationMs: 0,
+    websites: [],
   });
 
   // On load, render a shared report from the URL hash (#r=...).
@@ -420,7 +508,14 @@ export default function Home() {
     setSharedView(false);
     setCopied(false);
     setShareTooLong(false);
+    setDownloaded(false);
+    setFindQuery("");
+    setSevFilter("all");
+    setTypeFilter("all");
+    setSelectedFinding(null);
     setPhase("scanning");
+    scanStartedAtRef.current = Date.now();
+    setScanElapsedMs(0);
     setProgress({ stage: "Looking up the repo…", filesFetched: 0, filesTotal: 0 });
     try {
       const files = await fetchRepoFiles(parsed.owner, parsed.repo, (p) =>
@@ -447,6 +542,11 @@ export default function Home() {
       });
       setPhase("idle");
       setProgress(null);
+      pushToast(
+        findings.length === 0
+          ? `Scan complete — no issues found in ${files.length} file${files.length === 1 ? "" : "s"}.`
+          : `Scan complete — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${files.length} file${files.length === 1 ? "" : "s"}.`,
+      );
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Something went wrong.";
@@ -459,7 +559,7 @@ export default function Home() {
       setPhase("error");
       setProgress(null);
     }
-  }, [repoInput]);
+  }, [repoInput, pushToast]);
 
   // --- Timed sweep engine ---
 
@@ -625,11 +725,17 @@ export default function Home() {
           reposChecked: ref.repos.size,
           filesChecked: ref.filesChecked,
           stoppedReason: reason,
+          websites: [...ref.websites],
         },
       });
       setSweepRunning(false);
+      pushToast(
+        findings.length === 0
+          ? `Sweep finished (${reason.toLowerCase()}) — no issues found in ${ref.filesChecked} file${ref.filesChecked === 1 ? "" : "s"}.`
+          : `Sweep finished (${reason.toLowerCase()}) — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${ref.filesChecked} file${ref.filesChecked === 1 ? "" : "s"}.`,
+      );
     },
-    [areaGithub, areaWebsites, durationMin],
+    [areaGithub, areaWebsites, durationMin, pushToast],
   );
 
   const startSweep = useCallback(async () => {
@@ -682,11 +788,18 @@ export default function Home() {
     ref.queriesDone = 0;
     ref.startedAt = Date.now();
     ref.durationMs = durationMin * 60 * 1000;
+    // Remember the websites this sweep covers so the summary can name them.
+    ref.websites = urls;
     setSweepError(null);
     setReport(null);
     setSharedView(false);
     setCopied(false);
     setShareTooLong(false);
+    setDownloaded(false);
+    setFindQuery("");
+    setSevFilter("all");
+    setTypeFilter("all");
+    setSelectedFinding(null);
     setSweepFiles(0);
     setSweepRepos(0);
     setSweepQueries(0);
@@ -738,6 +851,7 @@ export default function Home() {
       setProgress(null);
       setCopied(false);
       setShareTooLong(false);
+      setDownloaded(false);
       setBadLink(false);
       setRepoInput("");
       setSweepError(null);
@@ -746,6 +860,12 @@ export default function Home() {
       setSweepRepos(0);
       setSweepQueries(0);
       setSweepFindingsCount(0);
+      setFindQuery("");
+      setSevFilter("all");
+      setTypeFilter("all");
+      setSortBy("severity");
+      setSortDir("asc");
+      setSelectedFinding(null);
       if (window.location.hash.startsWith("#r=")) {
         history.replaceState(null, "", window.location.pathname);
       }
@@ -762,6 +882,7 @@ export default function Home() {
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
+      pushToast("Share link copied — anyone with the link can view this report.");
     } catch {
       // Clipboard API unavailable (e.g. non-secure context): fall back to
       // a temporary textarea select + copy.
@@ -772,12 +893,14 @@ export default function Home() {
       try {
         document.execCommand("copy");
         setCopied(true);
+        pushToast("Share link copied — anyone with the link can view this report.");
       } catch {
         setCopied(false);
+        pushToast("Could not copy the link — use the downloaded .md report instead.", "info");
       }
       textarea.remove();
     }
-  }, [report]);
+  }, [report, pushToast]);
 
   const downloadReport = useCallback(() => {
     if (!report) return;
@@ -791,9 +914,64 @@ export default function Home() {
       reportToMarkdown(report),
       "text/markdown",
     );
-  }, [report]);
+    setDownloaded(true);
+    pushToast("Report downloaded (.md).");
+  }, [report, pushToast]);
 
+  // --- Derived: step flow, filtered/sorted findings ---
   const scanning = phase === "scanning";
+  const currentStep = report
+    ? copied || downloaded
+      ? 4
+      : 3
+    : scanning || sweepRunning
+      ? 2
+      : 1;
+  const STEPS = ["Paste repo", "Scan", "Review report", "Share"];
+
+  const visibleFindings = useMemo(() => {
+    if (!report) return [];
+    const q = findQuery.trim().toLowerCase();
+    let list = report.findings.filter((f) => {
+      if (sevFilter !== "all" && f.severity !== sevFilter) return false;
+      if (typeFilter === "secret" && f.id !== "vibe-leaked-secret") return false;
+      if (typeFilter === "config" && f.id === "vibe-leaked-secret") return false;
+      if (q) {
+        const hay = `${f.title} ${f.file} ${f.provider ?? ""} ${f.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const dir = sortDir === "asc" ? 1 : -1;
+    list = [...list].sort((a, b) => {
+      if (sortBy === "file") {
+        return (
+          dir * (a.file.localeCompare(b.file) || a.line - b.line)
+        );
+      }
+      if (sortBy === "title") {
+        return dir * a.title.localeCompare(b.title);
+      }
+      return (
+        dir * (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]) ||
+        a.file.localeCompare(b.file) ||
+        a.line - b.line
+      );
+    });
+    return list;
+  }, [report, findQuery, sevFilter, typeFilter, sortBy, sortDir]);
+
+  const toggleSort = useCallback((key: "severity" | "file" | "title") => {
+    setSortBy((prev) => {
+      if (prev === key) {
+        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+        return prev;
+      }
+      setSortDir("asc");
+      return key;
+    });
+  }, []);
+
   const sweepDurationMs = durationMin * 60 * 1000;
   const sweepRemainingMs = Math.max(0, sweepDurationMs - sweepElapsedMs);
   const sweepAreasLabel = [
@@ -811,10 +989,45 @@ export default function Home() {
             KeySentry <span>Scanner</span>
           </a>
           <span className="badge text-bg-primary">Free leaked API key scanner</span>
+          <div className="header-actions">
+            <button
+              type="button"
+              className="btn btn-outline-secondary btn-sm theme-toggle"
+              onClick={toggleTheme}
+              aria-label={effectiveDark ? "Switch to light mode" : "Switch to dark mode"}
+              title={effectiveDark ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {effectiveDark ? (
+                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0 1a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.414a.5.5 0 1 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707z" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M6 .278a.768.768 0 0 1 .08.858 7.208 7.208 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277.527 0 1.04-.055 1.533-.16a.787.787 0 0 1 .81.316.733.733 0 0 1-.031.893A8.349 8.349 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.752.752 0 0 1 6 .278z" />
+                </svg>
+              )}
+              {effectiveDark ? "Light" : "Dark"}
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="main">
+        <ol className="steps" aria-label="How it works">
+          {STEPS.map((label, i) => {
+            const n = i + 1;
+            return (
+              <li
+                key={label}
+                className={`step${n < currentStep ? " done" : ""}${n === currentStep ? " active" : ""}`}
+                aria-current={n === currentStep ? "step" : undefined}
+              >
+                <span className="step-num">{n < currentStep ? "✓" : n}</span>
+                <span className="step-label">{label}</span>
+              </li>
+            );
+          })}
+        </ol>
         <div className="btn-group mt-4" role="tablist" aria-label="Scan mode">
           <button
             type="button"
@@ -892,10 +1105,16 @@ export default function Home() {
 
             {scanning && progress && (
               <div className="alert alert-info mt-4" aria-live="polite">
-                <p className="mb-1">{progress.stage}</p>
+                <p className="mb-1">
+                  <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
+                  {progress.stage}
+                </p>
                 <p className="mb-2">
                   {progress.filesFetched} / {progress.filesTotal} files
                   fetched
+                  <span className="progress-elapsed">
+                    {" "}· {formatCountdown(scanElapsedMs)} elapsed
+                  </span>
                 </p>
                 <div
                   className="progress"
@@ -1105,6 +1324,17 @@ export default function Home() {
                   {sweepFindingsCount === 1 ? "" : "s"} so far
                 </p>
                 <p className="sweep-areas">Covering: {sweepAreasLabel}</p>
+                {sweepRef.current.websites.length > 0 && (
+                  <p className="sweep-targets">
+                    Websites:{" "}
+                    {sweepRef.current.websites.map((u, i) => (
+                      <span key={u}>
+                        {i > 0 && ", "}
+                        <code>{u}</code>
+                      </span>
+                    ))}
+                  </p>
+                )}
                 <div
                   className="progress"
                   role="progressbar"
@@ -1173,6 +1403,18 @@ export default function Home() {
                     {report.sweep.queriesDone === 1 ? "" : "es"} ·{" "}
                     {report.sweep.reposChecked} repo
                     {report.sweep.reposChecked === 1 ? "" : "s"}
+                    {(report.sweep.websites ?? []).length > 0 && (
+                      <>
+                        <br />
+                        Websites scanned:{" "}
+                        {(report.sweep.websites ?? []).map((u, i) => (
+                          <span key={u}>
+                            {i > 0 && ", "}
+                            <code>{u}</code>
+                          </span>
+                        ))}
+                      </>
+                    )}
                   </>
                 ) : (
                   <>
@@ -1233,45 +1475,299 @@ export default function Home() {
                 No issues found in the scanned files.
               </div>
             ) : (
-              <ul className="findings">
-                {report.findings.map((f, i) => (
-                  <li className="finding" key={`${f.id}-${f.file}-${f.line}-${i}`}>
-                    <div className="finding-head">
-                      <span
-                        className={`badge text-bg-${SEVERITY_BADGE[f.severity]} text-uppercase`}
+              <>
+                <div className="findings-toolbar no-print">
+                  <input
+                    className="form-control"
+                    type="search"
+                    placeholder="Search findings — title, file, or provider"
+                    value={findQuery}
+                    onChange={(e) => setFindQuery(e.target.value)}
+                    aria-label="Search findings"
+                  />
+                  <div className="filter-row" role="group" aria-label="Filter by severity">
+                    <span className="filter-label">Severity:</span>
+                    {(
+                      [
+                        ["all", `All (${report.summary.total})`],
+                        ["critical", `Critical (${report.summary.critical})`],
+                        ["high", `High (${report.summary.high})`],
+                        ["medium", `Medium (${report.summary.medium})`],
+                        ["low", `Low (${report.summary.low})`],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={
+                          sevFilter === value
+                            ? "btn btn-primary btn-sm"
+                            : "btn btn-outline-primary btn-sm"
+                        }
+                        aria-pressed={sevFilter === value}
+                        onClick={() => setSevFilter(value)}
                       >
-                        {f.severity}
-                      </span>
-                      <span className="finding-title">{f.title}</span>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="filter-row" role="group" aria-label="Filter by type">
+                    <span className="filter-label">Type:</span>
+                    {(
+                      [
+                        ["all", "All types"],
+                        ["secret", "Leaked keys"],
+                        ["config", "Config issues"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={
+                          typeFilter === value
+                            ? "btn btn-primary btn-sm"
+                            : "btn btn-outline-primary btn-sm"
+                        }
+                        aria-pressed={typeFilter === value}
+                        onClick={() => setTypeFilter(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <p className="findings-count no-print" aria-live="polite">
+                  Showing {visibleFindings.length} of {report.findings.length}{" "}
+                  finding{report.findings.length === 1 ? "" : "s"}
+                  {visibleFindings.length === 0 &&
+                    " — nothing matches these filters."}
+                </p>
+
+                {visibleFindings.length > 0 && (
+                  <div className="findings-table-wrap no-print">
+                    <div className="table-responsive">
+                      <table className="table table-hover findings-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">
+                              <button
+                                type="button"
+                                className="sortable-th"
+                                onClick={() => toggleSort("severity")}
+                                aria-label={`Sort by severity${sortBy === "severity" ? `, currently ${sortDir === "asc" ? "most severe first" : "least severe first"}` : ""}`}
+                              >
+                                Severity
+                                {sortBy === "severity" &&
+                                  (sortDir === "asc" ? " ▲" : " ▼")}
+                              </button>
+                            </th>
+                            <th scope="col">
+                              <button
+                                type="button"
+                                className="sortable-th"
+                                onClick={() => toggleSort("title")}
+                                aria-label={`Sort by finding${sortBy === "title" ? `, currently ${sortDir === "asc" ? "A to Z" : "Z to A"}` : ""}`}
+                              >
+                                Finding
+                                {sortBy === "title" &&
+                                  (sortDir === "asc" ? " ▲" : " ▼")}
+                              </button>
+                            </th>
+                            <th scope="col">
+                              <button
+                                type="button"
+                                className="sortable-th"
+                                onClick={() => toggleSort("file")}
+                                aria-label={`Sort by file${sortBy === "file" ? `, currently ${sortDir === "asc" ? "A to Z" : "Z to A"}` : ""}`}
+                              >
+                                File
+                                {sortBy === "file" &&
+                                  (sortDir === "asc" ? " ▲" : " ▼")}
+                              </button>
+                            </th>
+                            <th scope="col">Provider</th>
+                            <th scope="col">
+                              <span className="visually-hidden">Details</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleFindings.map((f, i) => (
+                            <tr
+                              key={`${f.id}-${f.file}-${f.line}-${i}`}
+                              className="findings-row"
+                              tabIndex={0}
+                              onClick={() => setSelectedFinding(f)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelectedFinding(f);
+                                }
+                              }}
+                            >
+                              <td>
+                                <span
+                                  className={`badge text-bg-${SEVERITY_BADGE[f.severity]} text-uppercase`}
+                                >
+                                  {f.severity}
+                                </span>
+                              </td>
+                              <td>{f.title}</td>
+                              <td className="finding-file">
+                                {f.file}
+                                {f.line ? `:${f.line}` : ""}
+                              </td>
+                              <td>{f.provider ?? "—"}</td>
+                              <td>
+                                <span className="btn btn-outline-secondary btn-sm">
+                                  Details
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                    <p className="finding-location">
-                      <code>
-                        {f.file}
-                        {f.line ? `:${f.line}` : ""}
-                      </code>
-                    </p>
-                    {f.masked && (
-                      <p className="masked-value">
-                        Key: <code>{f.masked}</code>
-                        {f.fingerprint && (
-                          <>
-                            {" "}· Fingerprint: <code>{f.fingerprint}</code>
-                          </>
+                  </div>
+                )}
+
+                {/* Finding detail drawer */}
+                {selectedFinding && (
+                  <>
+                    <div
+                      className="offcanvas-backdrop fade show"
+                      onClick={() => setSelectedFinding(null)}
+                      aria-hidden="true"
+                    />
+                    <div
+                      className="offcanvas offcanvas-end show finding-drawer"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={`Details: ${selectedFinding.title}`}
+                      style={{ visibility: "visible" }}
+                    >
+                      <div className="offcanvas-header">
+                        <h3 className="offcanvas-title fs-5">
+                          {selectedFinding.title}
+                        </h3>
+                        <button
+                          type="button"
+                          className="btn-close"
+                          aria-label="Close details"
+                          onClick={() => setSelectedFinding(null)}
+                        />
+                      </div>
+                      <div className="offcanvas-body">
+                        <p>
+                          <span
+                            className={`badge text-bg-${SEVERITY_BADGE[selectedFinding.severity]} text-uppercase`}
+                          >
+                            {selectedFinding.severity}
+                          </span>{" "}
+                          {selectedFinding.provider && (
+                            <span className="badge text-bg-secondary">
+                              {selectedFinding.provider}
+                            </span>
+                          )}
+                        </p>
+                        <dl className="drawer-meta">
+                          <dt>File</dt>
+                          <dd>
+                            <code>
+                              {selectedFinding.file}
+                              {selectedFinding.line
+                                ? `:${selectedFinding.line}`
+                                : ""}
+                            </code>
+                          </dd>
+                          {selectedFinding.masked && (
+                            <>
+                              <dt>Key</dt>
+                              <dd>
+                                <code>{selectedFinding.masked}</code>
+                              </dd>
+                            </>
+                          )}
+                          {selectedFinding.fingerprint && (
+                            <>
+                              <dt>Fingerprint</dt>
+                              <dd>
+                                <code>{selectedFinding.fingerprint}</code>
+                              </dd>
+                            </>
+                          )}
+                          {selectedFinding.confidence !== null && (
+                            <>
+                              <dt>Confidence</dt>
+                              <dd>{selectedFinding.confidence}%</dd>
+                            </>
+                          )}
+                        </dl>
+                        {selectedFinding.evidence && (
+                          <p className="evidence">
+                            <code>{selectedFinding.evidence}</code>
+                          </p>
                         )}
+                        <p className="fix">
+                          <span className="fix-label">Fix: </span>
+                          {selectedFinding.fix}
+                        </p>
+                        <div className="btn-row">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => setSelectedFinding(null)}
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Print-only full report: the on-screen table opens its
+                    fix in a drawer, which cannot print, so the complete
+                    findings render here for the printed page only. */}
+                <section className="print-report" aria-label="Full report (print)">
+                  <h2>Findings</h2>
+                  {report.findings.map((f, i) => (
+                    <div
+                      className="print-finding"
+                      key={`print-${f.id}-${f.file}-${f.line}-${i}`}
+                    >
+                      <h3>
+                        [{f.severity}] {f.title}
+                      </h3>
+                      <p>
+                        File:{" "}
+                        <code>
+                          {f.file}
+                          {f.line ? `:${f.line}` : ""}
+                        </code>
                       </p>
-                    )}
-                    {f.evidence && (
-                      <p className="evidence">
-                        <code>{f.evidence}</code>
-                      </p>
-                    )}
-                    <p className="fix">
-                      <span className="fix-label">Fix: </span>
-                      {f.fix}
-                    </p>
-                  </li>
-                ))}
-              </ul>
+                      {f.masked && (
+                        <p>
+                          Key (masked): <code>{f.masked}</code>
+                          {f.fingerprint && (
+                            <>
+                              {" "}· Fingerprint:{" "}
+                              <code>{f.fingerprint}</code>
+                            </>
+                          )}
+                        </p>
+                      )}
+                      {f.evidence && (
+                        <p>
+                          Evidence: <code>{f.evidence}</code>
+                        </p>
+                      )}
+                      <p>{f.fix}</p>
+                    </div>
+                  ))}
+                </section>
+              </>
             )}
           </>
         )}
@@ -1299,6 +1795,16 @@ export default function Home() {
           </p>
         </div>
       </footer>
+
+      {/* Toasts */}
+      <div className="toast-container" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`app-toast${t.kind === "info" ? " toast-info" : ""}`} role="status">
+            <span className="toast-dot" aria-hidden="true" />
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

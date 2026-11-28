@@ -9,9 +9,12 @@ export const metadata: Metadata = {
 };
 
 // Bootstrap 5.3 reads the colour mode from `data-bs-theme` on <html>.
-// This tiny script runs before paint, matches the visitor's system
-// light/dark setting, and follows it if they change it later.
-const themeScript = `(function(){try{var m=window.matchMedia('(prefers-color-scheme: dark)');var apply=function(){document.documentElement.setAttribute('data-bs-theme',m.matches?'dark':'light')};apply();m.addEventListener('change',apply);}catch(e){}})();`;
+// This tiny script runs before paint. It honours a stored manual choice
+// (localStorage `keysentry-theme`: "light" | "dark" | "system") and
+// otherwise matches the visitor's system light/dark setting, following
+// it if they change it later. The header toggle in page.tsx writes the
+// same key, so the choice survives reloads.
+const themeScript = `(function(){try{var key='keysentry-theme';var stored=null;try{stored=window.localStorage.getItem(key);}catch(e){}var m=window.matchMedia('(prefers-color-scheme: dark)');var apply=function(){var mode=stored||'system';var dark=mode==='dark'||(mode==='system'&&m.matches);document.documentElement.setAttribute('data-bs-theme',dark?'dark':'light')};apply();m.addEventListener('change',function(){if(!stored||stored==='system')apply();});}catch(e){}})();`;
 
 export default function RootLayout({
   children,
