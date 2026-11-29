@@ -15,11 +15,24 @@
   --ok: #15803d;
   --ok-bg: #f0fdf4;
   --code-bg: #f1f5f9;
-  /* Scrim over the page background photo (public/bg-scan.webp): a
-     photographic background needs a STRONGER scrim than an abstract
-     one, so the photo stays a faint backdrop and body text keeps full
-     contrast in both themes. */
-  --bg-scrim: rgb(248 250 252 / 0.9);
+  /* Scrim over the page background photo (public/bg-scan.webp).
+     The global scrim is deliberately LIGHT (0.58 light / 0.68 dark)
+     so the photo — developer, monitor, code — stays clearly visible
+     and sharp instead of a faint watermark: most text sits on opaque
+     cards, so only the few bare-on-photo lines need extra cover (see
+     --hero-scrim / --hint-scrim below). */
+  --bg-scrim: rgb(248 250 252 / 0.58);
+  /* Local scrim behind the hero text zone only: ramps in over the
+     hero's top padding, holds through the heading + paragraph, then
+     fades out over the Get started button (opaque, needs no cover).
+     Layered over the global scrim it brings the hero zone to ~0.84
+     effective in light mode, so muted paragraph text keeps >=4.5:1
+     even over the darkest photo pixels (hair / dark monitor). */
+  --hero-scrim: rgb(248 250 252 / 0.62);
+  --hero-scrim-clear: rgb(248 250 252 / 0);
+  /* Chip scrim for the small bare-on-photo lines (.hint,
+     .findings-count): a translucent wash behind the line only. */
+  --hint-scrim: rgb(248 250 252 / 0.6);
   --radius: 12px;
   --shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 4px 16px rgb(15 23 42 / 0.06);
 
@@ -56,7 +69,10 @@
   --ok: #4ade80;
   --ok-bg: #122b1a;
   --code-bg: #1a2a47;
-  --bg-scrim: rgb(11 18 32 / 0.93);
+  --bg-scrim: rgb(11 18 32 / 0.68);
+  --hero-scrim: rgb(11 18 32 / 0.55);
+  --hero-scrim-clear: rgb(11 18 32 / 0);
+  --hint-scrim: rgb(11 18 32 / 0.65);
   --shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
 
   /* Bootstrap theme: point its variables at this site's palette so
@@ -83,10 +99,11 @@ body {
 
 body {
   /* Background layer only: one realistic photo (developer reviewing
-     code on screen), muted by a strong theme scrim, fixed + cover so
+     code on screen), muted by a light theme scrim, fixed + cover so
      it adapts to any screen. No layout, spacing or element positions
-     change — cards keep their own solid surfaces, and only bare body
-     text (hero, hints) sits on the scrim. */
+     change — cards keep their own solid surfaces, and the bare body
+     text (hero, hints) gets its own local scrim (see .hero and
+     .main > .hint below). */
   background-color: var(--bg);
   background-image:
     linear-gradient(var(--bg-scrim), var(--bg-scrim)),
@@ -215,6 +232,16 @@ textarea {
 
 .hero {
   padding: 28px 0 8px;
+  /* Local scrim behind the hero text zone only (see --hero-scrim):
+     ramps in over the top padding, holds through heading + paragraph,
+     fades out over the button. Background only — no layout change. */
+  background: linear-gradient(
+    to bottom,
+    var(--hero-scrim-clear) 0%,
+    var(--hero-scrim) 10%,
+    var(--hero-scrim) 82%,
+    var(--hero-scrim-clear) 100%
+  );
 }
 
 .hero h1 {
@@ -389,6 +416,18 @@ textarea {
   color: var(--muted);
   font-size: 14px;
   margin: 10px 0 0;
+}
+
+/* Bare-on-photo hints only (the repo-mode hint under the scan form;
+   the sweep-form hints sit inside an opaque card and are untouched):
+   a translucent wash behind the line. Padding/margins are chosen so
+   the text stays at exactly the same x/y and the element's outer
+   height is unchanged (7 + 3 = 10 top, 0 bottom padding). */
+.main > .hint {
+  background: var(--hint-scrim);
+  border-radius: 8px;
+  padding: 3px 8px 0;
+  margin: 7px -8px 0;
 }
 
 /* Summary */
@@ -626,6 +665,13 @@ textarea {
   color: var(--muted);
   font-size: 14px;
   margin: 12px 2px 0;
+  /* Bare-on-photo line (below the findings table): same translucent
+     wash as .main > .hint, sized to keep the text at the same x/y
+     and the outer height unchanged (9 + 3 = 12 top). */
+  background: var(--hint-scrim);
+  border-radius: 8px;
+  padding: 3px 8px 0;
+  margin: 9px -6px 0;
 }
 
 .sortable-th {
