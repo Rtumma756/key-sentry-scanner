@@ -29,6 +29,9 @@ interface SweepMeta {
   queriesDone: number;
   reposChecked: number;
   filesChecked: number;
+  /** Distinct pages/files fetched (filesChecked counts every fetch, and a
+   *  websites sweep re-fetches the same URLs on each cycle). */
+  distinctPages: number;
   stoppedReason: string;
   /** Public website URLs the sweep cycled through (empty for GitHub-only sweeps). */
   websites: string[];
@@ -162,6 +165,7 @@ function reportToMarkdown(report: ScanReport): string {
             : []),
           `- **Code-search queries:** ${report.sweep.queriesDone}`,
           `- **Repos checked:** ${report.sweep.reposChecked}`,
+          `- **Pages fetched:** ${report.sweep.filesChecked} fetches across ${(report.sweep.distinctPages ?? report.sweep.filesChecked)} distinct page${(report.sweep.distinctPages ?? report.sweep.filesChecked) === 1 ? "" : "s"}`,
           `- **Stopped:** ${report.sweep.stoppedReason}`,
         ]
       : []),
@@ -176,7 +180,17 @@ function reportToMarkdown(report: ScanReport): string {
     ``,
   ];
   if (report.findings.length === 0) {
-    lines.push(`No issues found in the scanned files.`, ``);
+    if (report.filesScanned === 0) {
+      lines.push(
+        `> **Warning: no files were scanned, so nothing was checked.** ` +
+          `This is not a clean verdict — the repo or sweep had no ` +
+          `scannable files (only binary files, files over 200 KB, or ` +
+          `files the scanner does not read as text).`,
+        ``,
+      );
+    } else {
+      lines.push(`No issues found in the scanned files.`, ``);
+    }
   } else {
     lines.push(`## Findings`, ``);
     for (const f of report.findings) {
@@ -318,6 +332,8 @@ interface SweepRuntime {
   fingerprints: Set<string>;
   configKeys: Set<string>;
   filesChecked: number;
+  /** Distinct pages/files fetched (filesChecked counts every fetch). */
+  pages: Set<string>;
   repos: Set<string>;
   queriesDone: number;
   startedAt: number;
@@ -339,6 +355,7 @@ export default function Home() {
   const [sharedView, setSharedView] = useState(false);
   const [badLink, setBadLink] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareTooLong, setShareTooLong] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -438,6 +455,7 @@ export default function Home() {
     fingerprints: new Set(),
     configKeys: new Set(),
     filesChecked: 0,
+    pages: new Set(),
     repos: new Set(),
     queriesDone: 0,
     startedAt: 0,
@@ -507,6 +525,7 @@ export default function Home() {
     setReport(null);
     setSharedView(false);
     setCopied(false);
+    setShareUrl(null);
     setShareTooLong(false);
     setDownloaded(false);
     setFindQuery("");
@@ -543,9 +562,12 @@ export default function Home() {
       setPhase("idle");
       setProgress(null);
       pushToast(
-        findings.length === 0
-          ? `Scan complete — no issues found in ${files.length} file${files.length === 1 ? "" : "s"}.`
-          : `Scan complete — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${files.length} file${files.length === 1 ? "" : "s"}.`,
+        files.length === 0
+          ? `Scan complete — no files were scanned, so nothing was checked.`
+          : findings.length === 0
+            ? `Scan complete — no issues found in ${files.length} file${files.length === 1 ? "" : "s"}.`
+            : `Scan complete — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${files.length} file${files.length === 1 ? "" : "s"}.`,
+        files.length === 0 ? "info" : "ok",
       );
     } catch (err) {
       const message =
@@ -587,6 +609,7 @@ export default function Home() {
         kept.push({ ...f, file: sourceLabel });
       }
       ref.filesChecked += 1;
+      ref.pages.add(sourceLabel);
       setSweepFiles(ref.filesChecked);
       if (kept.length > 0) {
         ref.findings.push(...kept);
@@ -724,6 +747,7 @@ export default function Home() {
           queriesDone: ref.queriesDone,
           reposChecked: ref.repos.size,
           filesChecked: ref.filesChecked,
+          distinctPages: ref.pages.size,
           stoppedReason: reason,
           websites: [...ref.websites],
         },
@@ -731,8 +755,8 @@ export default function Home() {
       setSweepRunning(false);
       pushToast(
         findings.length === 0
-          ? `Sweep finished (${reason.toLowerCase()}) — no issues found in ${ref.filesChecked} file${ref.filesChecked === 1 ? "" : "s"}.`
-          : `Sweep finished (${reason.toLowerCase()}) — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${ref.filesChecked} file${ref.filesChecked === 1 ? "" : "s"}.`,
+          ? `Sweep finished (${reason.toLowerCase()}) — no issues found in ${ref.filesChecked} fetch${ref.filesChecked === 1 ? "" : "es"} across ${ref.pages.size} distinct page${ref.pages.size === 1 ? "" : "s"}.`
+          : `Sweep finished (${reason.toLowerCase()}) — ${findings.length} finding${findings.length === 1 ? "" : "s"} in ${ref.filesChecked} fetch${ref.filesChecked === 1 ? "" : "es"} across ${ref.pages.size} distinct page${ref.pages.size === 1 ? "" : "s"}.`,
       );
     },
     [areaGithub, areaWebsites, durationMin, pushToast],
@@ -784,6 +808,7 @@ export default function Home() {
     ref.fingerprints = new Set();
     ref.configKeys = new Set();
     ref.filesChecked = 0;
+    ref.pages = new Set();
     ref.repos = new Set();
     ref.queriesDone = 0;
     ref.startedAt = Date.now();
@@ -794,6 +819,7 @@ export default function Home() {
     setReport(null);
     setSharedView(false);
     setCopied(false);
+    setShareUrl(null);
     setShareTooLong(false);
     setDownloaded(false);
     setFindQuery("");
@@ -850,6 +876,7 @@ export default function Home() {
       setPhase("idle");
       setProgress(null);
       setCopied(false);
+      setShareUrl(null);
       setShareTooLong(false);
       setDownloaded(false);
       setBadLink(false);
@@ -878,6 +905,7 @@ export default function Home() {
     if (!report) return;
     const encoded = encodeReport(report);
     const url = `${window.location.origin}${window.location.pathname}#r=${encoded}`;
+    setShareUrl(url);
     setShareTooLong(encoded.length > SHARE_LINK_LIMIT);
     try {
       await navigator.clipboard.writeText(url);
@@ -1034,7 +1062,13 @@ export default function Home() {
             role="tab"
             aria-selected={mode === "repo"}
             className={mode === "repo" ? "btn btn-primary" : "btn btn-outline-primary"}
-            onClick={() => setMode("repo")}
+            onClick={() => {
+              // A displayed report replaces both forms, so switching tabs
+              // must clear it — otherwise the new tab looks selected
+              // while the old report stays on screen.
+              if (report) reset("repo");
+              else setMode("repo");
+            }}
             disabled={sweepRunning}
           >
             Scan a repo
@@ -1044,7 +1078,10 @@ export default function Home() {
             role="tab"
             aria-selected={mode === "sweep"}
             className={mode === "sweep" ? "btn btn-primary" : "btn btn-outline-primary"}
-            onClick={() => setMode("sweep")}
+            onClick={() => {
+              if (report) reset("sweep");
+              else setMode("sweep");
+            }}
             disabled={sweepRunning}
           >
             Timed sweep
@@ -1317,7 +1354,7 @@ export default function Home() {
                 </p>
                 <p>
                   {formatCountdown(sweepElapsedMs)} elapsed · {sweepFiles}{" "}
-                  file{sweepFiles === 1 ? "" : "s"} checked · {sweepRepos}{" "}
+                  fetch{sweepFiles === 1 ? "" : "es"} · {sweepRepos}{" "}
                   repo{sweepRepos === 1 ? "" : "s"} · {sweepQueries} code
                   search{sweepQueries === 1 ? "" : "es"} ·{" "}
                   {sweepFindingsCount} finding
@@ -1385,17 +1422,21 @@ export default function Home() {
                     ? "Shared scan report"
                     : "Scan complete"}{" "}
                 —{" "}
-                {report.findings.length === 0
-                  ? "no issues found"
-                  : `${report.summary.total} finding${report.summary.total === 1 ? "" : "s"}`}
+                {report.filesScanned === 0
+                  ? "nothing was scanned"
+                  : report.findings.length === 0
+                    ? "no issues found"
+                    : `${report.summary.total} finding${report.summary.total === 1 ? "" : "s"}`}
               </h2>
               <p className="meta">
                 {report.sweep ? (
                   <>
                     Timed sweep · {report.sweep.durationMinutes} min ·{" "}
                     {report.sweep.areas.join(" + ")} ·{" "}
-                    {report.filesScanned} file
-                    {report.filesScanned === 1 ? "" : "s"} checked ·{" "}
+                    {report.filesScanned} fetch
+                    {report.filesScanned === 1 ? "" : "es"} across{" "}
+                    {(report.sweep.distinctPages ?? report.sweep.filesChecked)} distinct page
+                    {(report.sweep.distinctPages ?? report.sweep.filesChecked) === 1 ? "" : "s"} ·{" "}
                     {new Date(report.scannedAt).toLocaleString()}
                     <br />
                     Stopped: {report.sweep.stoppedReason} ·{" "}
@@ -1468,9 +1509,33 @@ export default function Home() {
                   </p>
                 </div>
               )}
+              {shareUrl && (
+                <div className="share-link mt-3">
+                  <label className="form-label" htmlFor="share-link-input">
+                    Share link — anyone with this link can view this report:
+                  </label>
+                  <input
+                    id="share-link-input"
+                    className="form-control"
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(e) => e.target.select()}
+                    aria-label="Share link"
+                  />
+                </div>
+              )}
             </section>
 
-            {report.findings.length === 0 ? (
+            {report.filesScanned === 0 ? (
+              <div className="alert alert-warning text-center mt-4" role="alert">
+                <strong>No files were scanned, so nothing was checked.</strong>{" "}
+                {report.sweep
+                  ? "The sweep fetched no pages or files — check that the areas and URLs were set up, then run it again."
+                  : "This repo had no scannable files — only binary files, files over 200 KB, or files the scanner does not read as text. "}
+                This is not a clean bill of health.
+              </div>
+            ) : report.findings.length === 0 ? (
               <div className="alert alert-success text-center mt-4">
                 No issues found in the scanned files.
               </div>

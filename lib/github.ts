@@ -32,6 +32,36 @@ const SKIP_BASENAMES = new Set([
   "poetry.lock",
 ]);
 
+// Text files with no extension. Without these, a repo whose only file
+// is an extensionless README (e.g. octocat/Hello-World) scans 0 files
+// and would report a clean verdict over nothing checked.
+const TEXT_BASENAMES = new Set([
+  "readme",
+  "changelog",
+  "changes",
+  "license",
+  "licence",
+  "notice",
+  "authors",
+  "contributors",
+  "contributing",
+  "copying",
+  "makefile",
+  "gemfile",
+  "rakefile",
+  "procfile",
+  "vagrantfile",
+  "brewfile",
+  "justfile",
+  "earthfile",
+  "caddyfile",
+  "jenkinsfile",
+  ".gitignore",
+  ".dockerignore",
+  ".gitattributes",
+  ".editorconfig",
+]);
+
 export function parseRepoUrl(input: string): { owner: string; repo: string } | null {
   const trimmed = input.trim().replace(/\/$/, "");
   const m = trimmed.match(
@@ -71,7 +101,17 @@ function isTextFile(path: string, size: number): boolean {
   if (SKIP_BASENAMES.has(base)) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
   const dot = base.lastIndexOf(".");
-  if (dot === -1) return false;
+  if (dot === -1) {
+    // Extensionless file: scan it only if it is a known text file
+    // (README, Makefile, Dockerfile, …) — anything else (a binary
+    // with no extension) is skipped.
+    const lower = base.toLowerCase();
+    return (
+      TEXT_BASENAMES.has(lower) ||
+      lower.startsWith("dockerfile") ||
+      lower.startsWith("makefile")
+    );
+  }
   return TEXT_EXTENSIONS.has(base.slice(dot).toLowerCase());
 }
 
