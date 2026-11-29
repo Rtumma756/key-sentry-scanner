@@ -343,6 +343,69 @@ interface SweepRuntime {
 }
 
 // ---------------------------------------------------------------------------
+// "How it works" card visuals — one small inline SVG per step, so the
+// explanation is a picture + one line, not a paragraph. Decorative only
+// (aria-hidden); the card text carries the meaning. The report card's
+// bars are labelled "Example": they illustrate the shape of a report,
+// they are not data.
+// ---------------------------------------------------------------------------
+
+function HowVisual({ step }: { step: number }) {
+  if (step === 0) {
+    // Paste a repo: an address bar with a repo URL.
+    return (
+      <svg width="180" height="64" viewBox="0 0 180 64" role="presentation">
+        <rect x="6" y="14" width="168" height="36" rx="8" fill="var(--surface-muted)" stroke="var(--border)" />
+        <circle cx="24" cy="32" r="7" fill="none" stroke="var(--accent)" strokeWidth="2" />
+        <path d="M24 25v14M17 32h14" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
+        <text x="40" y="36" fontSize="11" fill="var(--muted)" fontFamily="monospace">github.com/owner/repo</text>
+      </svg>
+    );
+  }
+  if (step === 1) {
+    // Scan: a magnifier over lines of code.
+    return (
+      <svg width="180" height="64" viewBox="0 0 180 64" role="presentation">
+        <g stroke="var(--border)" strokeWidth="6" strokeLinecap="round">
+          <line x1="14" y1="16" x2="86" y2="16" />
+          <line x1="14" y1="30" x2="110" y2="30" />
+          <line x1="14" y1="44" x2="66" y2="44" />
+        </g>
+        <circle cx="132" cy="28" r="18" fill="none" stroke="var(--accent)" strokeWidth="3" />
+        <line x1="145" y1="41" x2="160" y2="54" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
+        <path d="M126 28h12M132 22v12" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (step === 2) {
+    // Review the report: a mini severity bar chart (example values).
+    return (
+      <svg width="180" height="64" viewBox="0 0 180 64" role="presentation">
+        <text x="174" y="12" fontSize="9" fill="var(--muted)" textAnchor="end">Example</text>
+        <rect x="30" y="18" width="18" height="34" rx="3" fill="#dc2626" />
+        <rect x="60" y="28" width="18" height="24" rx="3" fill="#d97706" />
+        <rect x="90" y="36" width="18" height="16" rx="3" fill="#2563eb" />
+        <rect x="120" y="42" width="18" height="10" rx="3" fill="#16a34a" />
+        <line x1="18" y1="52" x2="156" y2="52" stroke="var(--border)" strokeWidth="2" />
+      </svg>
+    );
+  }
+  // Share: a document with a share arrow.
+  return (
+    <svg width="180" height="64" viewBox="0 0 180 64" role="presentation">
+      <rect x="52" y="8" width="52" height="48" rx="6" fill="var(--surface-muted)" stroke="var(--border)" />
+      <g stroke="var(--muted)" strokeWidth="3" strokeLinecap="round">
+        <line x1="62" y1="20" x2="94" y2="20" />
+        <line x1="62" y1="30" x2="94" y2="30" />
+        <line x1="62" y1="40" x2="82" y2="40" />
+      </g>
+      <path d="M118 44c10-2 18-8 22-16" fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
+      <path d="M132 22l8 6-8 6" fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -359,6 +422,7 @@ export default function Home() {
   const [shareTooLong, setShareTooLong] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const sweepFormRef = useRef<HTMLDivElement>(null);
 
   // --- Toasts (small confirmations, auto-dismissed) ---
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -946,16 +1010,68 @@ export default function Home() {
     pushToast("Report downloaded (.md).");
   }, [report, pushToast]);
 
-  // --- Derived: step flow, filtered/sorted findings ---
+  // --- Derived: filtered/sorted findings ---
   const scanning = phase === "scanning";
-  const currentStep = report
-    ? copied || downloaded
-      ? 4
-      : 3
-    : scanning || sweepRunning
-      ? 2
-      : 1;
-  const STEPS = ["Paste repo", "Scan", "Review report", "Share"];
+
+  // --- "How it works" carousel: one short card at a time (same pattern
+  // as the Exam Prep dashboard carousel — buttons, dots, touch swipe,
+  // arrow keys). It replaces the old always-visible step strip and the
+  // long hero paragraphs: each card is one small graphic + one line.
+  const HOW_STEPS = [
+    {
+      title: "Paste a repo",
+      line: "A public GitHub URL — or switch to Timed sweep above.",
+    },
+    {
+      title: "Scan",
+      line: "Runs in your browser. Nothing is uploaded.",
+    },
+    {
+      title: "Review the report",
+      line: "Masked findings, worst first, each with a fix.",
+    },
+    {
+      title: "Share",
+      line: "Copy a link or download the report as Markdown.",
+    },
+  ] as const;
+  const [howIdx, setHowIdx] = useState(0);
+  const howTouchXRef = useRef<number | null>(null);
+  const nextHow = () =>
+    setHowIdx((i) => Math.min(i + 1, HOW_STEPS.length - 1));
+  const prevHow = () => setHowIdx((i) => Math.max(i - 1, 0));
+  function onHowTouchStart(e: React.TouchEvent) {
+    howTouchXRef.current = e.touches[0].clientX;
+  }
+  function onHowTouchEnd(e: React.TouchEvent) {
+    if (howTouchXRef.current === null) return;
+    const dx = e.changedTouches[0].clientX - howTouchXRef.current;
+    howTouchXRef.current = null;
+    if (Math.abs(dx) < 50) return;
+    if (dx < 0) nextHow();
+    else prevHow();
+  }
+  function onHowKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      nextHow();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      prevHow();
+    }
+  }
+
+  // "Get started" jumps to the scan form for the current mode and puts
+  // the cursor where the user types (repo input / sweep form).
+  const getStarted = useCallback(() => {
+    if (mode === "repo") {
+      inputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      inputRef.current?.focus({ preventScroll: true });
+    } else {
+      sweepFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      sweepFormRef.current?.focus({ preventScroll: true });
+    }
+  }, [mode]);
 
   const visibleFindings = useMemo(() => {
     if (!report) return [];
@@ -1016,7 +1132,6 @@ export default function Home() {
           <a className="brand" href="#" onClick={(e) => { e.preventDefault(); reset("repo"); }}>
             KeySentry <span>Scanner</span>
           </a>
-          <span className="badge text-bg-primary">Free leaked API key scanner</span>
           <div className="header-actions">
             <button
               type="button"
@@ -1041,22 +1156,7 @@ export default function Home() {
       </header>
 
       <main className="main">
-        <ol className="steps" aria-label="How it works">
-          {STEPS.map((label, i) => {
-            const n = i + 1;
-            return (
-              <li
-                key={label}
-                className={`step${n < currentStep ? " done" : ""}${n === currentStep ? " active" : ""}`}
-                aria-current={n === currentStep ? "step" : undefined}
-              >
-                <span className="step-num">{n < currentStep ? "✓" : n}</span>
-                <span className="step-label">{label}</span>
-              </li>
-            );
-          })}
-        </ol>
-        <div className="btn-group mt-4" role="tablist" aria-label="Scan mode">
+        <div className="btn-group mt-3" role="tablist" aria-label="Scan mode">
           <button
             type="button"
             role="tab"
@@ -1093,12 +1193,16 @@ export default function Home() {
             <section className="hero">
               <h1>Check a public repo for leaked API keys — free.</h1>
               <p>
-                Paste a public GitHub repo URL. The scanner looks for{" "}
-                <strong>leaked AI API keys</strong> and common vibe-code
-                security mistakes, and shows you what to fix in plain
-                language. <strong>Everything is masked</strong> — keys are
-                shown as their first 4 characters only.
+                Paste a public GitHub repo URL and press Scan — it runs
+                in your browser, keys stay masked.
               </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg get-started"
+                onClick={getStarted}
+              >
+                Get started
+              </button>
             </section>
 
             <form
@@ -1194,16 +1298,20 @@ export default function Home() {
             <section className="hero">
               <h1>Run a timed sweep across the public areas.</h1>
               <p>
-                Pick a time — <strong>2, 5, 10 or 15 minutes</strong> — and
-                the areas to cover. You start it, it stops when the time is
-                up or you press Stop. <strong>Nothing runs on its own</strong>
-                : no schedule, no background job, nothing after you close
-                the page.
+                Pick a time and the areas — you start it, it stops when
+                time is up or you press Stop.
               </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg get-started"
+                onClick={getStarted}
+              >
+                Get started
+              </button>
             </section>
 
             {!sweepRunning && (
-              <div className="sweep-form">
+              <div className="sweep-form" ref={sweepFormRef} tabIndex={-1}>
                 <div className="field">
                   <span className="field-label" id="duration-label">
                     How long should it run?
@@ -1282,9 +1390,8 @@ export default function Home() {
                       onChange={(e) => setGhToken(e.target.value)}
                     />
                     <p className="token-note">
-                      GitHub code search needs your own free read-only token
-                      — it stays in your browser and is sent only to
-                      api.github.com, never to any other server.{" "}
+                      Code search needs your own free read-only token — it
+                      stays in your browser, sent only to api.github.com.{" "}
                       <a
                         href="https://github.com/settings/personal-access-tokens/new"
                         target="_blank"
@@ -1410,6 +1517,71 @@ export default function Home() {
               </div>
             )}
           </>
+        )}
+
+        {/* How it works — one card at a time, no long scroll. Shown only
+            before a report exists and while nothing is running. */}
+        {!report && !scanning && !sweepRunning && (
+          <section className="how-carousel card p-3 p-md-4" aria-label="How it works">
+            <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+              <h2 className="h5 mb-0">
+                How it works — {HOW_STEPS[howIdx].title} · {howIdx + 1} of{" "}
+                {HOW_STEPS.length}
+              </h2>
+              <span className="small text-muted">Swipe on mobile, or use Next →</span>
+            </div>
+            <div
+              className="how-card"
+              onTouchStart={onHowTouchStart}
+              onTouchEnd={onHowTouchEnd}
+              tabIndex={0}
+              onKeyDown={onHowKeyDown}
+              aria-roledescription="carousel"
+              aria-label={`How it works — step ${howIdx + 1} of ${HOW_STEPS.length}`}
+            >
+              <div className="how-visual" aria-hidden="true">
+                <HowVisual step={howIdx} />
+              </div>
+              <p className="how-line">
+                <strong>{HOW_STEPS[howIdx].title}:</strong>{" "}
+                {HOW_STEPS[howIdx].line}
+              </p>
+            </div>
+            <div className="d-flex flex-wrap justify-content-between align-items-center mt-3 gap-2 how-nav">
+              <button
+                type="button"
+                className="btn btn-outline-primary"
+                onClick={prevHow}
+                disabled={howIdx === 0}
+                aria-label="Previous step"
+              >
+                ← Previous
+              </button>
+              <div className="d-flex align-items-center" role="tablist" aria-label="Choose step">
+                {HOW_STEPS.map((s, i) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    className={`how-dot${i === howIdx ? " active" : ""}`}
+                    onClick={() => setHowIdx(i)}
+                    aria-label={`${s.title} — ${i + 1} of ${HOW_STEPS.length}`}
+                    aria-current={i === howIdx ? "true" : undefined}
+                  >
+                    <span className="how-dot-mark" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline-primary"
+                onClick={nextHow}
+                disabled={howIdx === HOW_STEPS.length - 1}
+                aria-label="Next step"
+              >
+                Next →
+              </button>
+            </div>
+          </section>
         )}
 
         {report && (
@@ -1841,23 +2013,24 @@ export default function Home() {
       <footer className="site-footer">
         <div className="site-footer-inner">
           <p>
-            Keys are shown masked (first 4 characters only) and never leave
-            your browser. The repo scan runs entirely in your browser —
-            nothing is uploaded, stored, or tracked. No account, no limits.
+            Keys stay masked (first 4 characters only) and never leave
+            your browser. Free — no account, no limits.
           </p>
-          {mode === "sweep" && (
+          <details className="footer-more">
+            <summary>Learn more</summary>
             <p>
-              In a Timed sweep, website pages are fetched through the
-              app&apos;s server relay, which returns text only, stores
-              nothing, and refuses localhost and private addresses. Your
-              GitHub token goes only to GitHub, and only if you paste it in.
+              The repo scan runs entirely in your browser — nothing is
+              uploaded, stored, or tracked.
             </p>
-          )}
-          <p>
-            KeySentry Scanner is the free scanner from KeySentry. The
-            KeySentry business app adds vault, monitoring, alerts, and team
-            features.
-          </p>
+            {mode === "sweep" && (
+              <p>
+                In a Timed sweep, website pages are fetched through the
+                app&apos;s server relay, which returns text only, stores
+                nothing, and refuses localhost and private addresses. Your
+                GitHub token goes only to GitHub, and only if you paste it in.
+              </p>
+            )}
+          </details>
         </div>
       </footer>
 

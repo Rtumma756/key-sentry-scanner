@@ -193,10 +193,10 @@ textarea {
   color: var(--accent);
 }
 
-/* Hero */
+/* Hero — one line + one line + Get started, nothing else above the fold. */
 
 .hero {
-  padding: 40px 0 8px;
+  padding: 28px 0 8px;
 }
 
 .hero h1 {
@@ -209,12 +209,124 @@ textarea {
 .hero p {
   color: var(--muted);
   font-size: 18px;
-  margin: 0 0 24px;
+  margin: 0 0 16px;
   max-width: 640px;
 }
 
 .hero p strong {
   color: var(--text);
+}
+
+.get-started {
+  margin-top: 4px;
+}
+
+/* "How it works" carousel — one card at a time (see page.tsx). */
+
+.how-carousel {
+  margin-top: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.how-card {
+  margin-top: 12px;
+  border-radius: 8px;
+}
+
+.how-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.how-visual {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.how-visual svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.how-line {
+  text-align: center;
+  color: var(--muted);
+  font-size: 15px;
+  margin: 4px 0 0;
+}
+
+.how-line strong {
+  color: var(--text);
+}
+
+/* Dots are 44px tap targets; the visible mark inside is small. */
+.how-dot {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.how-dot-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+.how-dot.active .how-dot-mark {
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  opacity: 1;
+}
+
+/* Footer: one line visible; the rest sits behind "Learn more". */
+
+.footer-more {
+  margin-top: 6px;
+}
+
+.footer-more summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  display: inline-block;
+  min-height: 44px;
+  line-height: 44px;
+}
+
+.footer-more p {
+  margin: 2px 0 6px;
+}
+
+/* Mobile-first: no horizontal overflow, usable tap targets. */
+
+.page {
+  overflow-x: clip;
+}
+
+@media (max-width: 576px) {
+  .hero {
+    padding-top: 20px;
+  }
+  .get-started {
+    width: 100%;
+  }
+  .scan-form .btn,
+  .sweep-form .btn,
+  .how-nav .btn {
+    min-height: 44px;
+  }
 }
 
 /* Scan form */
@@ -310,8 +422,7 @@ textarea {
 .btn,
 .form-control,
 .badge,
-.findings-row,
-.step {
+.findings-row {
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
@@ -350,72 +461,6 @@ textarea {
   width: 16px;
   height: 16px;
   flex: none;
-}
-
-/* Step flow: Paste repo → Scan → Review report → Share. */
-.steps {
-  display: flex;
-  gap: 4px;
-  list-style: none;
-  margin: 20px 0 0;
-  padding: 0;
-  flex-wrap: wrap;
-}
-
-.step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--surface-muted);
-  color: var(--muted);
-  font-size: 12px;
-  flex: none;
-}
-
-.step.done {
-  color: var(--ok);
-  border-color: var(--ok);
-}
-
-.step.done .step-num {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.step.active {
-  color: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.step.active .step-num {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-@media (max-width: 576px) {
-  .step-label {
-    display: none;
-  }
-  .step {
-    padding: 6px 8px;
-  }
 }
 
 /* Toasts: fixed bottom-right, Bootstrap toast look, no JS needed. */
@@ -668,7 +713,8 @@ textarea {
   .findings-table-wrap,
   .toast-container,
   .btn-row,
-  .steps,
+  .how-carousel,
+  .get-started,
   .no-print {
     display: none !important;
   }
