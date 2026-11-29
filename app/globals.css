@@ -373,7 +373,24 @@ textarea {
   overflow-x: clip;
 }
 
+/* Mobile-only photo band: the page background photo is effectively
+   invisible on phones (solid panels cover the viewport; iOS Safari
+   renders page backgrounds differently), so show a real 200px strip
+   of the same image at the top on small screens only. No text, no
+   scrim — the photo shows at full strength. Desktop untouched. */
+.photo-band {
+  display: none;
+  height: 200px;
+  background-image: url("/bg-scan.webp");
+  background-size: cover;
+  background-position: center top;
+  background-repeat: no-repeat;
+}
+
 @media (max-width: 576px) {
+  .photo-band {
+    display: block;
+  }
   /* Fixed attachment is ignored/janky on mobile browsers; scroll the
      background with the page there instead. */
   body {

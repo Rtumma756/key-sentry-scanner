@@ -1201,6 +1201,8 @@ export default function Home() {
         </div>
       </header>
 
+      <div className="photo-band" role="img" aria-label="Developer reviewing code on screen" />
+
       <main className="main">
         <div className="btn-group mt-3" role="tablist" aria-label="Scan mode">
           <button
