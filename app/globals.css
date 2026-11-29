@@ -15,6 +15,11 @@
   --ok: #15803d;
   --ok-bg: #f0fdf4;
   --code-bg: #f1f5f9;
+  /* Scrim over the page background photo (public/bg-scan.webp): a
+     photographic background needs a STRONGER scrim than an abstract
+     one, so the photo stays a faint backdrop and body text keeps full
+     contrast in both themes. */
+  --bg-scrim: rgb(248 250 252 / 0.9);
   --radius: 12px;
   --shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 4px 16px rgb(15 23 42 / 0.06);
 
@@ -51,6 +56,7 @@
   --ok: #4ade80;
   --ok-bg: #122b1a;
   --code-bg: #1a2a47;
+  --bg-scrim: rgb(11 18 32 / 0.93);
   --shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
 
   /* Bootstrap theme: point its variables at this site's palette so
@@ -76,7 +82,19 @@ body {
 }
 
 body {
-  background: var(--bg);
+  /* Background layer only: one realistic photo (developer reviewing
+     code on screen), muted by a strong theme scrim, fixed + cover so
+     it adapts to any screen. No layout, spacing or element positions
+     change — cards keep their own solid surfaces, and only bare body
+     text (hero, hints) sits on the scrim. */
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(var(--bg-scrim), var(--bg-scrim)),
+    url("/bg-scan.webp");
+  background-size: cover;
+  background-position: center top;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--text);
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
@@ -329,6 +347,11 @@ textarea {
 }
 
 @media (max-width: 576px) {
+  /* Fixed attachment is ignored/janky on mobile browsers; scroll the
+     background with the page there instead. */
+  body {
+    background-attachment: scroll;
+  }
   .hero {
     padding-top: 20px;
   }
