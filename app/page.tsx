@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRepoFiles, type RepoScanProgress } from "../lib/github";
+import Genie from "../components/Genie";
+import type { GenieContext } from "../lib/genie";
 import {
   DETECTOR_PATTERNS,
   checkVibeFile,
@@ -1025,6 +1027,59 @@ export default function Home() {
 
   // --- Derived: filtered/sorted findings ---
   const scanning = phase === "scanning";
+
+  // --- Genie helper context: the app's own live scan/sweep state, so
+  // Genie answers from real loaded data and never invents numbers.
+  // Findings carry masked values only (prefix4) — the full key never
+  // reaches Genie.
+  const genieCtx: GenieContext = useMemo(
+    () => ({
+      phase,
+      scanning,
+      progress,
+      error,
+      report: report
+        ? {
+            repoUrl: report.repoUrl,
+            summary: report.summary,
+            filesScanned: report.filesScanned,
+            scannedAt: report.scannedAt,
+            findings: report.findings.map((f) => ({
+              title: f.title,
+              severity: f.severity,
+              file: f.file,
+              line: f.line,
+              masked: f.masked,
+              provider: f.provider,
+              fix: f.fix,
+            })),
+            sweep: report.sweep ?? null,
+          }
+        : null,
+      sharedView,
+      mode,
+      sweep: {
+        running: sweepRunning,
+        durationMinutes: durationMin,
+        areas: [
+          ...(areaGithub ? [AREA_GITHUB] : []),
+          ...(areaWebsites ? [AREA_WEBSITES] : []),
+        ],
+        elapsedMs: sweepElapsedMs,
+        queriesDone: sweepQueries,
+        reposChecked: sweepRepos,
+        filesChecked: sweepFiles,
+        findingsCount: sweepFindingsCount,
+        error: sweepError,
+      },
+    }),
+    [
+      phase, scanning, progress, error, report, sharedView, mode,
+      sweepRunning, durationMin, areaGithub, areaWebsites,
+      sweepElapsedMs, sweepQueries, sweepRepos, sweepFiles,
+      sweepFindingsCount, sweepError,
+    ],
+  );
 
   // --- "How it works" carousel: one short card at a time (same pattern
   // as the Exam Prep dashboard carousel — buttons, dots, touch swipe,
@@ -2094,6 +2149,8 @@ export default function Home() {
           </div>
         ))}
       </div>
+
+      <Genie ctx={genieCtx} />
     </div>
   );
 }

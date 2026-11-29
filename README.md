@@ -68,7 +68,23 @@ the duration, areas, and counts).
 ## Architecture
 
 - **Normal Next.js app** (no `output: "export"` — the `/api/fetch`
-  route needs a server function). No environment variables are needed.
+  route needs a server function). No environment variables are needed
+  for scanning. Voice only: `GEMINI_API_KEY` (optional) enables the
+  Genie Talk live voice — without it, Talk falls back to the browser
+  voice and says so.
+- **Genie (Talk only)** (`components/Genie.tsx`, `lib/genie.ts`,
+  `lib/genie-live.ts`): a voice-only helper — no text input, no typed
+  messages, no chips, no persisted chat history. Gemini Live first
+  (model `gemini-3.8-live`, free tier, ephemeral token minted by
+  `app/api/genie-live-token/route.ts` — the key never reaches the
+  browser), browser voice as fallback, and a plain notice when no
+  voice path works. Grounding is the Live snapshot + the
+  `getScanSnapshot` function tool, fed by the app's own live data
+  (scan report, score policy, shareable reports, timed sweep). Talk
+  conversations are ephemeral: transcripts live in memory only while
+  the session runs and are discarded on End, idle auto-end, or panel
+  close — never written to any storage. Cloud TTS fallback for spoken
+  replies is `app/api/genie-tts/route.ts` (English only).
 - **Repo scan** (`lib/github.ts` + `lib/scanner.ts`): runs entirely in
   the visitor's browser, using only the unauthenticated public GitHub
   API plus `raw.githubusercontent.com`. No token, no account.
@@ -118,3 +134,18 @@ The fetch-guard smoke test checks the `/api/fetch` URL rules with no
 network: `https://example.com` is allowed; `localhost`, `127.0.0.1`,
 `192.168.1.1`, `10.0.0.5`, `169.254.169.254`, and `ftp://example.com`
 are all refused.
+
+```bash
+npx tsc lib/genie.ts tests/genie-smoke.ts --outDir /tmp/genie-smoke \
+  --module commonjs --target es2022 --resolveJsonModule \
+  --esModuleInterop --skipLibCheck
+node /tmp/genie-smoke/tests/genie-smoke.js
+```
+
+The Genie smoke test checks, on a fixture report only (never a real
+key): results answers quote the report's real numbers with keys masked
+(prefix4 only), provider questions answer from that finding, the score
+policy is 80+ billable / 50–79 review / under 50 excluded, no-report
+answers stay honest instead of inventing figures, and no answer
+mentions typing, chips, or suggestions (Talk only) or any non-English
+script.
