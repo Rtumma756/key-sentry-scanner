@@ -234,6 +234,19 @@ textarea {
 .how-card {
   margin-top: 12px;
   border-radius: 8px;
+  cursor: grab;
+  /* Vertical scrolling still works on touch; horizontal drags are the
+     carousel's (touch handlers in page.tsx). */
+  touch-action: pan-y;
+}
+
+/* While a mouse drag is in progress, text selection is suppressed so a
+   drag across the card advances the carousel instead of selecting the
+   one-line caption (class added/removed by the pointer handlers). */
+.how-card.dragging {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .how-card:focus-visible {

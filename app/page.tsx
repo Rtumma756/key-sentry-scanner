@@ -378,15 +378,28 @@ function HowVisual({ step }: { step: number }) {
     );
   }
   if (step === 2) {
-    // Review the report: a mini severity bar chart (example values).
+    // Review the report: a large, labelled severity bar chart (example
+    // values). Bars carry a count on top and a severity label below, so
+    // the chart reads without squinting — even at 390px wide, where the
+    // SVG scales to the card width.
     return (
-      <svg width="180" height="64" viewBox="0 0 180 64" role="presentation">
-        <text x="174" y="12" fontSize="9" fill="var(--muted)" textAnchor="end">Example</text>
-        <rect x="30" y="18" width="18" height="34" rx="3" fill="#dc2626" />
-        <rect x="60" y="28" width="18" height="24" rx="3" fill="#d97706" />
-        <rect x="90" y="36" width="18" height="16" rx="3" fill="#2563eb" />
-        <rect x="120" y="42" width="18" height="10" rx="3" fill="#16a34a" />
-        <line x1="18" y1="52" x2="156" y2="52" stroke="var(--border)" strokeWidth="2" />
+      <svg width="260" height="116" viewBox="0 0 260 116" role="presentation">
+        <text x="256" y="12" fontSize="11" fill="var(--muted)" textAnchor="end">Example</text>
+        <text x="40" y="18" fontSize="13" fontWeight="700" fill="var(--text)" textAnchor="middle">3</text>
+        <rect x="22" y="24" width="36" height="64" rx="4" fill="#dc2626" />
+        <text x="94" y="36" fontSize="13" fontWeight="700" fill="var(--text)" textAnchor="middle">2</text>
+        <rect x="76" y="42" width="36" height="46" rx="4" fill="#d97706" />
+        <text x="148" y="52" fontSize="13" fontWeight="700" fill="var(--text)" textAnchor="middle">1</text>
+        <rect x="130" y="58" width="36" height="30" rx="4" fill="#2563eb" />
+        <text x="202" y="64" fontSize="13" fontWeight="700" fill="var(--text)" textAnchor="middle">1</text>
+        <rect x="184" y="70" width="36" height="18" rx="4" fill="#16a34a" />
+        <line x1="10" y1="88" x2="250" y2="88" stroke="var(--border)" strokeWidth="2" />
+        <g fontSize="11" fill="var(--text)" textAnchor="middle">
+          <text x="40" y="104">Crit</text>
+          <text x="94" y="104">High</text>
+          <text x="148" y="104">Med</text>
+          <text x="202" y="104">Low</text>
+        </g>
       </svg>
     );
   }
@@ -1015,8 +1028,9 @@ export default function Home() {
 
   // --- "How it works" carousel: one short card at a time (same pattern
   // as the Exam Prep dashboard carousel — buttons, dots, touch swipe,
-  // arrow keys). It replaces the old always-visible step strip and the
-  // long hero paragraphs: each card is one small graphic + one line.
+  // mouse/trackpad pointer drag, arrow keys). It replaces the old
+  // always-visible step strip and the long hero paragraphs: each card is
+  // one small graphic + one line.
   const HOW_STEPS = [
     {
       title: "Paste a repo",
@@ -1059,6 +1073,38 @@ export default function Home() {
       e.preventDefault();
       prevHow();
     }
+  }
+
+  // Mouse/trackpad drag: pointer events, mouse only — touch keeps its
+  // own touch handlers above (pointer events also fire for touch, so
+  // handling both would advance twice per swipe). The "dragging" class
+  // is added synchronously on pointerdown so text selection is already
+  // suppressed before the browser's default mousedown action runs.
+  const howDragRef = useRef<{ pointerId: number; startX: number } | null>(null);
+  function onHowPointerDown(e: React.PointerEvent) {
+    if (e.pointerType !== "mouse") return;
+    howDragRef.current = { pointerId: e.pointerId, startX: e.clientX };
+    e.currentTarget.classList.add("dragging");
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer already released — the up/cancel handler still cleans up.
+    }
+  }
+  function onHowPointerUp(e: React.PointerEvent) {
+    const drag = howDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    howDragRef.current = null;
+    e.currentTarget.classList.remove("dragging");
+    const dx = e.clientX - drag.startX;
+    if (Math.abs(dx) < 50) return;
+    if (dx < 0) nextHow();
+    else prevHow();
+  }
+  function onHowPointerCancel(e: React.PointerEvent) {
+    if (!howDragRef.current || howDragRef.current.pointerId !== e.pointerId) return;
+    howDragRef.current = null;
+    e.currentTarget.classList.remove("dragging");
   }
 
   // "Get started" jumps to the scan form for the current mode and puts
@@ -1528,12 +1574,15 @@ export default function Home() {
                 How it works — {HOW_STEPS[howIdx].title} · {howIdx + 1} of{" "}
                 {HOW_STEPS.length}
               </h2>
-              <span className="small text-muted">Swipe on mobile, or use Next →</span>
+              <span className="small text-muted">Drag or swipe, or use Next →</span>
             </div>
             <div
               className="how-card"
               onTouchStart={onHowTouchStart}
               onTouchEnd={onHowTouchEnd}
+              onPointerDown={onHowPointerDown}
+              onPointerUp={onHowPointerUp}
+              onPointerCancel={onHowPointerCancel}
               tabIndex={0}
               onKeyDown={onHowKeyDown}
               aria-roledescription="carousel"
