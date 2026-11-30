@@ -926,6 +926,12 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
           {!minimized && (
             <>
+              {/* genie-body is the panel's single internal scroll region:
+               * the status area (incl. the expandable "Learn more"
+               * details) and the messages scroll here, while the header
+               * and the End call button stay pinned — so expanding
+               * "Learn more" can never push End call below the fold. */}
+              <div className="genie-body">
               <div className="genie-talk-status" data-testid="genie-talk-status">
                 <div className="genie-voice-path" data-testid="genie-voice-path">
                   {talkUnsupported
@@ -1024,6 +1030,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                   </div>
                 )}
                 <div ref={messagesEndRef} />
+              </div>
               </div>
 
               <button
