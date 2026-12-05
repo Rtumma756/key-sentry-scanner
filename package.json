@@ -19,7 +19,8 @@
     "build": "next build",
     "dev": "next dev",
     "test": "bash tests/run-all.sh",
-    "test:live": "node tests/live-smoke.mjs"
+    "test:live": "node tests/live-smoke.mjs",
+    "test:ui": "node tests/ui-smoke.mjs"
   },
   "version": "0.1.0"
 }

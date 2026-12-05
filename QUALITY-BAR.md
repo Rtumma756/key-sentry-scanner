@@ -6,7 +6,62 @@ the way the product is built: scanning, privacy, timed sweep,
 fetch safety, sharing, Genie, UI. Every item is covered by the
 regression suite (`npm test` + `npm run test:live`), and no fix or
 update ships unless the suite is green.
-Last updated: Dec 3, 2026.
+Last updated: Dec 5, 2026.
+
+## UI quality benchmark (user, Dec 5, 2026 — standing item)
+
+The ChatGPT "Matter financial intelligence" dashboard
+(`~/workspace/docketca/DOCKETCA-MATTER-PAGE-REVIEW.md`,
+`~/workspace/docketca/DOCKETCA-FINANCIAL-INTELLIGENCE.md`) is the
+quality bar for every screen, dashboard, report and transition in
+this app: clean typography and hierarchy, generous spacing,
+restrained colour (one accent + muted neutrals, colour never the
+only signal), a visible value on every bar/segment, axes with units,
+every label fully legible at 390px (no truncated labels, no dropped
+chart labels, no clipped pills, no overflow), every figure computed
+live from the underlying data (never hard-coded showcase numbers —
+a labelled "Example" illustration is the only exception, as in the
+DocketCA review itself), smooth transitions between screens and
+states. A table that crushes its columns at phone width fails the
+bar — it must become a stacked row layout instead.
+
+Fixes landed Dec 5, 2026 (audit of every screen at 390px + desktop,
+light + dark, by headless-Chromium render + measurements):
+
+1. **Findings table at 390px was unreadable** — five columns
+   crushed into 356px: file paths broke one character per line and
+   the Details button rendered one letter per line. The table is
+   now hidden at ≤576px and the same findings render as stacked
+   cards (severity badge + provider, full title, full file path,
+   Details button), with a mobile sort control in the toolbar
+   carrying the same sort state the table headers carry on desktop.
+2. **Drawer masked key ran off-screen** — the `.drawer-meta` grid
+   blew out past the drawer edge (masked key is one long unbroken
+   run of dots; measured 10px past the viewport at 390px, and
+   overflowing at desktop too). Fixed with
+   `grid-template-columns: auto minmax(0, 1fr)`, `min-width: 0` on
+   the values, and `word-break: break-all` on the code.
+3. **Details button wrapped mid-word at desktop** ("Detai / ls") —
+   now `white-space: nowrap`.
+4. **Scan-form placeholder clipped at 390px** ("github.com/owner/
+   repo or owne") — the form stacks vertically at ≤576px, so the
+   full placeholder is legible and the button is full-width.
+5. **No live chart in the report** — the only chart was the labelled
+   "Example" in How-it-works step 3. The summary now shows a live
+   severity distribution chart computed from `report.summary`:
+   full text label + proportional bar + visible count per severity.
+6. **Toasts covered the Genie button** — both were fixed
+   bottom-right, so every toast hid "Talk to Genie" for 4.5s.
+   Toasts now sit bottom-left; the page has 88px clearance below
+   the footer so the fixed button never covers the last lines.
+7. **Instant carousel step swap** — the How-it-works card now
+   fades/slides on step change (remount via `key={howIdx}`) and the
+   summary/cards fade in, all under a reduced-motion guard.
+
+Locked in by `tests/ui-smoke.mjs` (21 checks: 390px + desktop
+overflow, stacked cards, drawer containment, live-chart values and
+proportions, mobile sort, single-line Details button, toast
+placement, carousel step change). It runs as part of `npm test`.
 
 ## Scanning (never drop)
 
@@ -145,7 +200,8 @@ suite is green.**
 Run it with:
 
 ```bash
-npm test            # all smoke tests: scanner, fetch-guard, Genie
+npm test            # all smoke tests: scanner, fetch-guard, Genie, UI
+npm run test:ui     # UI benchmark smoke only (headless Chromium)
 npm run test:live   # live smoke: homepage returns 200 with the
                     # expected content on https://key-sentry-scanner.vercel.app
 npm run build       # production build / typecheck

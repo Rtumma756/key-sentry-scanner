@@ -421,6 +421,45 @@ function HowVisual({ step }: { step: number }) {
 }
 
 // ---------------------------------------------------------------------------
+// Live severity chart — the report summary's distribution, computed
+// from the report's own summary counts (never hard-coded). One row per
+// severity: full text label + proportional bar + visible count, so the
+// chart reads without colour alone.
+// ---------------------------------------------------------------------------
+
+const SEVERITY_LABELS: [VibeSeverity, string][] = [
+  ["critical", "Critical"],
+  ["high", "High"],
+  ["medium", "Medium"],
+  ["low", "Low"],
+];
+
+function SeverityChart({ summary }: { summary: SeveritySummary }) {
+  return (
+    <div className="severity-chart" role="img"
+      aria-label={`Findings by severity: ${SEVERITY_LABELS.map(([k, label]) => `${summary[k]} ${label.toLowerCase()}`).join(", ")}`}>
+      {SEVERITY_LABELS.map(([key, label]) => {
+        const n = summary[key];
+        const pct =
+          summary.total > 0 ? (n / summary.total) * 100 : 0;
+        return (
+          <div className="severity-row" key={key}>
+            <span className="severity-label">{label}</span>
+            <div className="severity-track">
+              <div
+                className={`severity-bar severity-${key}`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="severity-value">{n}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -1635,6 +1674,7 @@ export default function Home() {
             </div>
             <div
               className="how-card"
+              key={howIdx}
               onTouchStart={onHowTouchStart}
               onTouchEnd={onHowTouchEnd}
               onPointerDown={onHowPointerDown}
@@ -1744,28 +1784,7 @@ export default function Home() {
                 )}
               </p>
               {report.findings.length > 0 && (
-                <div className="counts">
-                  {report.summary.critical > 0 && (
-                    <span className="badge text-bg-danger">
-                      {report.summary.critical} critical
-                    </span>
-                  )}
-                  {report.summary.high > 0 && (
-                    <span className="badge text-bg-warning">
-                      {report.summary.high} high
-                    </span>
-                  )}
-                  {report.summary.medium > 0 && (
-                    <span className="badge text-bg-primary">
-                      {report.summary.medium} medium
-                    </span>
-                  )}
-                  {report.summary.low > 0 && (
-                    <span className="badge text-bg-success">
-                      {report.summary.low} low
-                    </span>
-                  )}
-                </div>
+                <SeverityChart summary={report.summary} />
               )}
               <div className="btn-row">
                 <button className="btn btn-secondary" type="button" onClick={copyShareLink}>
@@ -1878,6 +1897,38 @@ export default function Home() {
                       </button>
                     ))}
                   </div>
+                  {/* Mobile-only sort: the table headers carry sorting on
+                      desktop, but the table is replaced by stacked cards
+                      at phone width, so the toolbar carries the same
+                      sort state there. */}
+                  <div className="sort-mobile" role="group" aria-label="Sort findings">
+                    <label className="filter-label" htmlFor="sort-select">
+                      Sort:
+                    </label>
+                    <select
+                      id="sort-select"
+                      className="form-select form-select-sm"
+                      value={sortBy}
+                      onChange={(e) =>
+                        setSortBy(e.target.value as "severity" | "file" | "title")
+                      }
+                      aria-label="Sort findings by"
+                    >
+                      <option value="severity">Severity</option>
+                      <option value="title">Finding</option>
+                      <option value="file">File</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary btn-sm"
+                      onClick={() =>
+                        setSortDir((d) => (d === "asc" ? "desc" : "asc"))
+                      }
+                      aria-label={`Sort direction, currently ${sortDir === "asc" ? "ascending" : "descending"}`}
+                    >
+                      {sortDir === "asc" ? "▲ Asc" : "▼ Desc"}
+                    </button>
+                  </div>
                 </div>
 
                 <p className="findings-count no-print" aria-live="polite">
@@ -1972,6 +2023,51 @@ export default function Home() {
                         </tbody>
                       </table>
                     </div>
+                  </div>
+                )}
+
+                {/* Stacked cards at phone width: the five-column table
+                    crushes file paths to one character per line and the
+                    Details button to one letter per line at 390px, so
+                    the same findings render as one legible card each.
+                    Hidden on desktop, where the table shows. */}
+                {visibleFindings.length > 0 && (
+                  <div className="findings-cards no-print">
+                    {visibleFindings.map((f, i) => (
+                      <article
+                        key={`${f.id}-${f.file}-${f.line}-${i}`}
+                        className="finding-card"
+                        tabIndex={0}
+                        onClick={() => setSelectedFinding(f)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelectedFinding(f);
+                          }
+                        }}
+                      >
+                        <div className="finding-card-top">
+                          <span
+                            className={`badge text-bg-${SEVERITY_BADGE[f.severity]} text-uppercase`}
+                          >
+                            {f.severity}
+                          </span>
+                          {f.provider && (
+                            <span className="finding-card-provider">
+                              {f.provider}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="finding-card-title">{f.title}</h3>
+                        <p className="finding-card-file">
+                          {f.file}
+                          {f.line ? `:${f.line}` : ""}
+                        </p>
+                        <span className="btn btn-outline-secondary btn-sm">
+                          Details
+                        </span>
+                      </article>
+                    ))}
                   </div>
                 )}
 

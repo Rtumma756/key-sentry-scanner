@@ -189,6 +189,9 @@ textarea {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  /* Clearance below the footer so the fixed Genie button never
+     covers the last lines at maximum scroll. */
+  padding-bottom: 88px;
 }
 
 .main {
@@ -471,10 +474,168 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-.counts {
+/* Summary — live severity distribution, computed from the report's
+   own summary counts (never hard-coded). One row per severity: full
+   text label + proportional bar + visible count, so the chart reads
+   without colour alone. */
+.severity-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.severity-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 28px;
+  gap: 10px;
+  align-items: center;
+}
+
+.severity-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.severity-track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.severity-bar {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.3s ease;
+}
+
+.severity-critical {
+  background: #dc2626;
+}
+
+.severity-high {
+  background: #d97706;
+}
+
+.severity-medium {
+  background: #2563eb;
+}
+
+.severity-low {
+  background: #16a34a;
+}
+
+.severity-value {
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Findings cards — the stacked-row layout the 390px table becomes.
+   Hidden on desktop (the table shows there); shown at phone width,
+   where the five-column table crushed file paths to one character
+   per line and the Details button to one letter per line. */
+.findings-cards {
+  display: none;
+}
+
+.finding-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.finding-card:hover {
+  background: var(--surface-muted);
+}
+
+.finding-card-top {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.finding-card-provider {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.finding-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+
+.finding-card-file {
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+/* Mobile-only sort control (the table headers carry sorting on
+   desktop; they are hidden at phone width, so the toolbar carries
+   the same sort state there instead). */
+.sort-mobile {
+  display: none;
+}
+
+@media (max-width: 576px) {
+  .findings-table-wrap {
+    display: none;
+  }
+
+  .findings-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .sort-mobile {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .sort-mobile .form-select {
+    width: auto;
+    flex: 1;
+    min-width: 140px;
+  }
+
+  /* Stack the scan form so the full placeholder ("github.com/owner/
+     repo or owner/repo") is legible at 390px instead of clipped
+     beside the button. */
+  .scan-form {
+    flex-direction: column;
+  }
+
+  .scan-form .form-control {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .scan-form .btn {
+    width: 100%;
+  }
 }
 
 /* Footer */
@@ -514,12 +675,51 @@ textarea {
 .btn,
 .form-control,
 .badge,
-.findings-row {
+.findings-row,
+.finding-card {
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
     color 0.15s ease,
     box-shadow 0.15s ease;
+}
+
+/* The carousel card remounts on each step (key={howIdx} in
+   page.tsx), so the step change fades/slides instead of swapping
+   instantly; the report summary fades in when it appears. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes how-card-in {
+    from {
+      opacity: 0;
+      transform: translateX(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  .how-card {
+    animation: how-card-in 0.25s ease;
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .summary {
+    animation: fade-in 0.25s ease;
+  }
+
+  .findings-cards,
+  .findings-table-wrap {
+    animation: fade-in 0.25s ease;
+  }
 }
 
 /* Sticky app-shell header. */
@@ -555,10 +755,11 @@ textarea {
   flex: none;
 }
 
-/* Toasts: fixed bottom-right, Bootstrap toast look, no JS needed. */
+/* Toasts: fixed bottom-LEFT — the Genie button lives bottom-right,
+   and a toast there covered it for 4.5 seconds after every scan. */
 .toast-container {
   position: fixed;
-  right: 16px;
+  left: 16px;
   bottom: 16px;
   z-index: 1080;
   display: flex;
@@ -663,6 +864,12 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+/* The Details button must stay on one line — at desktop width the
+   table squeezed it to "Detai / ls". */
+.findings-table td .btn {
+  white-space: nowrap;
+}
+
 .findings-row {
   cursor: pointer;
 }
@@ -719,9 +926,13 @@ textarea {
   gap: 12px;
 }
 
+/* minmax(0, 1fr) + min-width: 0: without it the value column's
+   minimum width is the longest unbroken string (a masked key is one
+   long run of dots), and the grid blows the drawer past the viewport
+   edge — the masked key ran off-screen at 390px and at desktop. */
 .drawer-meta {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 12px;
   font-size: 14px;
   margin: 0;
@@ -734,6 +945,7 @@ textarea {
 
 .drawer-meta dd {
   margin: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -742,6 +954,8 @@ textarea {
     ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
     monospace;
   font-size: 0.9em;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .evidence {

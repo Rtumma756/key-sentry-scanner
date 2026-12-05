@@ -20,4 +20,8 @@ run_smoke smoke lib/scanner.ts tests/smoke.ts
 run_smoke fetch-guard-smoke lib/fetch-guard.ts tests/fetch-guard-smoke.ts
 run_smoke genie-smoke lib/genie.ts tests/genie-smoke.ts
 
+# UI regression (DocketCA benchmark): headless-Chromium render checks at
+# 390px and desktop. Skips cleanly when no Chromium is available.
+node tests/ui-smoke.mjs
+
 echo "ALL SCANNER SMOKE TESTS PASSED"
